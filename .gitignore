@@ -1,0 +1,19 @@
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+/app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.keystore
+*.jks
+keystore.properties
+app/src/main/jniLibs/
+tmp/
+*.apk
+*.aab
+# User-supplied personal ROMs should stay local (never commit copyrighted ROMs)
+roms_local/

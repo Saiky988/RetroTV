@@ -1,0 +1,152 @@
+name: Build & Release Android TV APK
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag để phát hành Release (ví dụ v1.0.0). Để trống nếu chỉ build artifact."
+        required: false
+        default: ""
+      include_arcade:
+        description: "Đóng gói thêm core FBNeo (Arcade/NeoGeo, +~36 MB)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      MAX_APK_MB: "190"
+      TARGET_APK_MB: "150"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Fetch Libretro Android cores
+        env:
+          INCLUDE_ARCADE: ${{ inputs.include_arcade && '1' || '0' }}
+        run: bash scripts/fetch_cores.sh
+
+      - name: Generate ROM catalog & check ROM budget
+        run: python3 scripts/pack_roms.py --warn-mb 150 --max-mb 180
+
+      - name: Configure optional release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > app/release.keystore
+            cat <<EOF > keystore.properties
+          storeFile=release.keystore
+          storePassword=$KEYSTORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+            echo "Using repository release signing keystore."
+          else
+            echo "No KEYSTORE_BASE64 secret found; falling back to debug signing config."
+          fi
+
+      - name: Resolve version info
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          elif [ -n "${{ inputs.release_tag }}" ]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            TAG="v1.0.0-ci.${GITHUB_RUN_NUMBER}"
+          fi
+          VER_NAME="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "name=$VER_NAME" >> "$GITHUB_OUTPUT"
+          echo "code=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: Build release APK
+        run: |
+          gradle assembleRelease --no-daemon \
+            -PversionName="${{ steps.ver.outputs.name }}" \
+            -PversionCode="${{ steps.ver.outputs.code }}"
+
+      - name: Check APK size & prepare release filename
+        id: apk
+        run: |
+          SRC_APK="app/build/outputs/apk/release/app-release.apk"
+          OUT_APK="RetroTV-${{ steps.ver.outputs.tag }}.apk"
+          cp "$SRC_APK" "$OUT_APK"
+          SIZE_BYTES=$(stat -c%s "$OUT_APK")
+          SIZE_MB=$(python3 -c "print(f'{$SIZE_BYTES / (1024*1024):.2f}')")
+          echo "path=$OUT_APK" >> "$GITHUB_OUTPUT"
+          echo "size_mb=$SIZE_MB" >> "$GITHUB_OUTPUT"
+          echo "Built $OUT_APK ($SIZE_MB MB)"
+          python3 - <<PY
+          mb = $SIZE_BYTES / (1024 * 1024)
+          max_mb = float("${MAX_APK_MB}")
+          target_mb = float("${TARGET_APK_MB}")
+          if mb > max_mb:
+              raise SystemExit(f"ERROR: APK {mb:.2f} MB exceeds hard cap {max_mb:.0f} MB!")
+          if mb > target_mb:
+              print(f"WARNING: APK {mb:.2f} MB is above target {target_mb:.0f} MB (still under {max_mb:.0f} MB).")
+          else:
+              print(f"OK: APK {mb:.2f} MB is within target {target_mb:.0f} MB.")
+          PY
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RetroTV-${{ steps.ver.outputs.tag }}
+          path: ${{ steps.apk.outputs.path }}
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: RetroTV ${{ steps.ver.outputs.tag }} (${{ steps.apk.outputs.size_mb }} MB)
+          make_latest: "true"
+          files: ${{ steps.apk.outputs.path }}
+          body: |
+            ## Cài trực tiếp trên Android TV (không cần truyền file)
+            1. Mở **Browser / Downloader** trên Android TV.
+            2. Truy cập: `https://github.com/${{ github.repository }}/releases/latest`
+            3. Tải file **`${{ steps.apk.outputs.path }}`** (**${{ steps.apk.outputs.size_mb }} MB**).
+            4. Cho phép cài ứng dụng từ nguồn không xác định rồi bấm **Cài đặt**.
+
+            ## Tay cầm Xbox & Flydigi Dune Fox
+            - **Bluetooth**: Giữ tổ hợp ghép nối (`[O] + [Y]` khoảng 3s) → kết nối **`Xbox Wireless Controller`** trên Android TV.
+            - **2.4GHz USB dongle / USB-C**: Cắm vào cổng USB của TV/Box.
+            - **2 người chơi (co-op)**: Kết nối 2 tay cầm, app tự chia **P1 / P2** (có nút đổi chỗ trong menu tạm dừng).
+            - **Mở menu trong game**: Nhấn **`Select + Start`** (hoặc `L1 + R1 + Start`, hoặc nút Menu trên remote).
+
+            ## Thêm game riêng của bạn
+            - Mở RetroTV → nhấn nút **`[Y]`** (hoặc nút **+ Thêm ROM**) → chọn **Wi-Fi** hoặc **USB**.
+            - Hoặc clone private và đặt ROM hợp pháp vào `app/src/main/assets/roms/<hệ>/` rồi chạy GitHub Actions build bản APK ~150 MB của riêng bạn.
+
+            ## Giấy phép
+            - Mã nguồn app: **GPL-3.0** (sử dụng [LibretroDroid](https://github.com/Swordfish90/LibretroDroid)).
+            - Core giả lập (`fceumm`, `snes9x`, `genesis_plus_gx`, `mgba`) tải tự động từ buildbot Libretro khi build.
+            - ROM tích hợp sẵn trong bản public đều là **homebrew / utility mã nguồn mở hợp pháp** (xem `app/src/main/assets/roms/LICENSES.md`).

@@ -1,0 +1,44 @@
+{
+  "nes/nova_the_squirrel.zip": {
+    "title": "Nova the Squirrel",
+    "players": 1,
+    "license": "GPL-3.0",
+    "author": "NovaSquirrel",
+    "description": "Game platformer mã nguồn mở nổi tiếng trên NES (mỗi màn có cơ chế copy kỹ năng)."
+  },
+  "nes/8bit_table_tennis.zip": {
+    "title": "8-Bit Table Tennis",
+    "players": 2,
+    "license": "MIT",
+    "author": "mike42",
+    "description": "Bóng bàn 2 người cổ điển trên NES — rất hợp test 2 tay cầm Flydigi Dune Fox / Xbox."
+  },
+  "snes/gothicvania.zip": {
+    "title": "Gothicvania",
+    "players": 1,
+    "license": "MIT",
+    "author": "donth77",
+    "description": "Game hành động platformer phong cách retro viết bằng C (PVSnesLib) cho SNES."
+  },
+  "nes/240p_test_suite_nes.zip": {
+    "title": "240p Test Suite (NES)",
+    "players": 1,
+    "license": "GPL-2.0",
+    "author": "pinobatch",
+    "description": "Công cụ căn chỉnh hình ảnh TV, màu sắc, độ trễ và test nút tay cầm."
+  },
+  "gb/240p_test_suite_gb.zip": {
+    "title": "240p Test Suite (GB)",
+    "players": 1,
+    "license": "GPL-2.0",
+    "author": "pinobatch",
+    "description": "Bản Game Boy của bộ kiểm tra hiển thị và độ phản hồi nút bấm."
+  },
+  "gba/240p_test_suite_gba.zip": {
+    "title": "240p Test Suite (GBA)",
+    "players": 1,
+    "license": "GPL-2.0",
+    "author": "pinobatch",
+    "description": "Bản Game Boy Advance của bộ kiểm tra màn hình và tay cầm."
+  }
+}

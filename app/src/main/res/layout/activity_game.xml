@@ -1,0 +1,174 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/black">
+
+    <!-- Emulator OpenGL surface container -->
+    <FrameLayout
+        android:id="@+id/retroContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- Floating toast notification -->
+    <TextView
+        android:id="@+id/tvStatusToast"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="24dp"
+        android:background="@drawable/bg_dialog_panel"
+        android:paddingStart="20dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="10dp"
+        android:textColor="#FFFFFF"
+        android:textSize="15sp"
+        android:visibility="gone" />
+
+    <!-- Loading overlay -->
+    <LinearLayout
+        android:id="@+id/loadingOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#E60D1117"
+        android:gravity="center"
+        android:orientation="vertical">
+
+        <ProgressBar
+            android:id="@+id/progressBar"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:indeterminateTint="@color/accent_cyan" />
+
+        <TextView
+            android:id="@+id/tvLoadingText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Đang khởi động game..."
+            android:textColor="@color/text_primary"
+            android:textSize="18sp" />
+    </LinearLayout>
+
+    <!-- Error overlay -->
+    <LinearLayout
+        android:id="@+id/errorOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#F20D1117"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="40dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Không thể mở game"
+            android:textColor="#FCA5A5"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvErrorText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center"
+            android:maxWidth="540dp"
+            android:textColor="@color/text_secondary"
+            android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/btnErrorExit"
+            style="@style/PauseMenuButton"
+            android:layout_width="240dp"
+            android:layout_marginTop="24dp"
+            android:text="Quay lại thư viện" />
+    </LinearLayout>
+
+    <!-- In-game Pause menu overlay -->
+    <FrameLayout
+        android:id="@+id/pauseOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#B3000000"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="420dp"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:background="@drawable/bg_dialog_panel"
+            android:orientation="vertical"
+            android:padding="26dp">
+
+            <TextView
+                android:id="@+id/tvPauseGameTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="1"
+                android:text="Tên game"
+                android:textColor="@color/accent_cyan"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvPauseControllers"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="10dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="2"
+                android:text="P1: Xbox Wireless Controller"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btnResume"
+                style="@style/PauseMenuButton"
+                android:text="Tiếp tục chơi" />
+
+            <TextView
+                android:id="@+id/btnQuickSave"
+                style="@style/PauseMenuButton"
+                android:text="Lưu nhanh (Save State Slot 1)" />
+
+            <TextView
+                android:id="@+id/btnQuickLoad"
+                style="@style/PauseMenuButton"
+                android:text="Tải nhanh (Load State Slot 1)" />
+
+            <TextView
+                android:id="@+id/btnShader"
+                style="@style/PauseMenuButton"
+                android:text="Hình ảnh: Sắc nét" />
+
+            <TextView
+                android:id="@+id/btnTurbo"
+                style="@style/PauseMenuButton"
+                android:text="Turbo bắn liên thanh: TẮT" />
+
+            <TextView
+                android:id="@+id/btnSwapPorts"
+                style="@style/PauseMenuButton"
+                android:text="Đổi tay cầm (P1 ⇄ P2)" />
+
+            <TextView
+                android:id="@+id/btnReset"
+                style="@style/PauseMenuButton"
+                android:text="Chơi lại từ đầu (Reset)" />
+
+            <TextView
+                android:id="@+id/btnExit"
+                style="@style/PauseMenuButton"
+                android:text="Thoát ra thư viện" />
+        </LinearLayout>
+    </FrameLayout>
+
+</FrameLayout>

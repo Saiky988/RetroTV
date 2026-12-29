@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-29T13:39:46Z",
+  "totalBytes": 332099,
+  "games": [
+    {
+      "id": "nes_5c675b2e49",
+      "title": "240p Test Suite (NES)",
+      "system": "nes",
+      "assetPath": "roms/nes/240p_test_suite_nes.zip",
+      "entryExt": "nes",
+      "sizeBytes": 36104,
+      "players": 1,
+      "license": "GPL-2.0",
+      "author": "pinobatch",
+      "description": "Công cụ căn chỉnh hình ảnh TV, màu sắc, độ trễ và test nút tay cầm."
+    },
+    {
+      "id": "nes_a604fc1edc",
+      "title": "8-Bit Table Tennis",
+      "system": "nes",
+      "assetPath": "roms/nes/8bit_table_tennis.zip",
+      "entryExt": "nes",
+      "sizeBytes": 2122,
+      "players": 2,
+      "license": "MIT",
+      "author": "mike42",
+      "description": "Bóng bàn 2 người cổ điển trên NES — rất hợp test 2 tay cầm Flydigi Dune Fox / Xbox."
+    },
+    {
+      "id": "nes_377882a3fe",
+      "title": "Nova the Squirrel",
+      "system": "nes",
+      "assetPath": "roms/nes/nova_the_squirrel.zip",
+      "entryExt": "nes",
+      "sizeBytes": 137041,
+      "players": 1,
+      "license": "GPL-3.0",
+      "author": "NovaSquirrel",
+      "description": "Game platformer mã nguồn mở nổi tiếng trên NES (mỗi màn có cơ chế copy kỹ năng)."
+    },
+    {
+      "id": "snes_9663531e8e",
+      "title": "Gothicvania",
+      "system": "snes",
+      "assetPath": "roms/snes/gothicvania.zip",
+      "entryExt": "sfc",
+      "sizeBytes": 88620,
+      "players": 1,
+      "license": "MIT",
+      "author": "donth77",
+      "description": "Game hành động platformer phong cách retro viết bằng C (PVSnesLib) cho SNES."
+    },
+    {
+      "id": "gb_79b6533615",
+      "title": "240p Test Suite (GB)",
+      "system": "gb",
+      "assetPath": "roms/gb/240p_test_suite_gb.zip",
+      "entryExt": "gb",
+      "sizeBytes": 26875,
+      "players": 1,
+      "license": "GPL-2.0",
+      "author": "pinobatch",
+      "description": "Bản Game Boy của bộ kiểm tra hiển thị và độ phản hồi nút bấm."
+    },
+    {
+      "id": "gba_88051a7869",
+      "title": "240p Test Suite (GBA)",
+      "system": "gba",
+      "assetPath": "roms/gba/240p_test_suite_gba.zip",
+      "entryExt": "gba",
+      "sizeBytes": 41337,
+      "players": 1,
+      "license": "GPL-2.0",
+      "author": "pinobatch",
+      "description": "Bản Game Boy Advance của bộ kiểm tra màn hình và tay cầm."
+    }
+  ]
+}
