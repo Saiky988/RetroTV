@@ -312,6 +312,7 @@ class MainActivity : AppCompatActivity(), InputManager.InputDeviceListener {
 
     private fun updateGamepadBanner() {
         val pads = InputDevice.getDeviceIds()
+            .toList()
             .mapNotNull { InputDevice.getDevice(it) }
             .filter { dev ->
                 val s = dev.sources
