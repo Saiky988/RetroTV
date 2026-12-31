@@ -308,7 +308,7 @@ class GameRepository(private val context: Context) {
                 "Định dạng .$ext chưa hỗ trợ"
             }
             val system = forcedSystem
-                ?: if (ext == "zip" || ext == "bin") null else ConsoleSystem.detectFromExtension(ext)
+                ?: (if (ext == "zip" || ext == "bin") null else ConsoleSystem.detectFromExtension(ext))
                 ?: error("Vui lòng chọn hệ máy cho file .$ext")
 
             context.contentResolver.openInputStream(uri)?.use { input ->
