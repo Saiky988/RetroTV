@@ -19,6 +19,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.flowWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.saiky.retrotv.data.ConsoleSystem
 import com.saiky.retrotv.data.GameItem
 import com.saiky.retrotv.data.GameRepository
 import com.saiky.retrotv.databinding.ActivityGameBinding
@@ -26,6 +27,8 @@ import com.saiky.retrotv.input.GamepadControllerManager
 import com.swordfish.libretrodroid.GLRetroView
 import com.swordfish.libretrodroid.GLRetroViewData
 import com.swordfish.libretrodroid.ShaderConfig
+import com.swordfish.libretrodroid.Variable
+import com.swordfish.libretrodroid.ViewportAlignment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -43,6 +46,7 @@ class GameActivity : AppCompatActivity(), InputManager.InputDeviceListener {
     private var isPausedOverlayVisible = false
     private var emulationReady = false
     private var lastBackPressMs = 0L
+    private var currentSlot = 1
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private val hideToastRunnable = Runnable {
@@ -57,6 +61,13 @@ class GameActivity : AppCompatActivity(), InputManager.InputDeviceListener {
         ShaderMode("DEFAULT", "Mượt", ShaderConfig.Default),
     )
 
+    private var currentAspectIndex = 0
+    private val aspectModes = listOf(
+        AspectMode("CORE", "Chuẩn máy gốc"),
+        AspectMode("FOUR_THREE", "4:3 Căn giữa"),
+        AspectMode("TOP_ALIGN", "Căn trên (NDS)"),
+    )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityGameBinding.inflate(layoutInflater)
@@ -68,6 +79,9 @@ class GameActivity : AppCompatActivity(), InputManager.InputDeviceListener {
 
         val savedShader = repository.getPreferredShader()
         currentShaderIndex = shaderModes.indexOfFirst { it.id == savedShader }.coerceAtLeast(0)
+
+        val savedAspect = repository.getAspectMode()
+        currentAspectIndex = aspectModes.indexOfFirst { it.id == savedAspect }.coerceAtLeast(0)
 
         gamepadManager = GamepadControllerManager(
             onSendKey = { action, retroKey, port ->
@@ -82,7 +96,7 @@ class GameActivity : AppCompatActivity(), InputManager.InputDeviceListener {
             turboEnabled = repository.isTurboEnabled()
         }
 
-        setupPauseMenu()
+        setupQuickPanel()
         setupBackBehavior()
 
         val gameId = intent.getStringExtra(EXTRA_GAME_ID)
@@ -92,8 +106,21 @@ class GameActivity : AppCompatActivity(), InputManager.InputDeviceListener {
             return
         }
         currentGame = game
+        gamepadManager.analogToDpad = repository.isStickToDpadEnabled(game)
+        gamepadManager.rightStickAsStylus = game.system.supportsStylus && repository.isNdsStylusEnabled(game.id)
+
         binding.tvPauseGameTitle.text = game.title
-        binding.tvLoadingText.text = "Đang khởi động ${game.title}..."
+        binding.tvPauseSystemLabel.text = game.system.manufacturer
+        binding.tvLoadingText.text = game.title
+        binding.tvLoadingHint.text = when (game.system) {
+            ConsoleSystem.N64 -> "Cần trái: di chuyển 3D  ·  Cần phải: nút C  ·  LT: Z  ·  Select+Start: Menu"
+            ConsoleSystem.PSX -> "Select + Start: Bảng điều khiển nhanh (có bật/tắt DualShock)"
+            ConsoleSystem.NDS -> "Cần phải: stylus  ·  R3: chạm  ·  Select + Start: Menu"
+            else -> "Hỗ trợ cả D-Pad & cần trái 8 hướng  ·  Select + Start: Menu"
+        }
+
+        binding.btnDualShock.visibility = if (game.system.supportsDualShock) View.VISIBLE else View.GONE
+        binding.btnN64Res.visibility = if (game.system == ConsoleSystem.N64) View.VISIBLE else View.GONE
 
         lifecycleScope.launch {
             val prepared = withContext(Dispatchers.IO) {
@@ -118,13 +145,21 @@ class GameActivity : AppCompatActivity(), InputManager.InputDeviceListener {
         val sramFile = repository.sramFile(game)
         val initialSram = if (sramFile.exists()) runCatching { sramFile.readBytes() }.getOrNull() else null
 
+        val coreVars = buildCoreVariables(game)
+
         val data = GLRetroViewData(this).apply {
             coreFilePath = resolvedCorePath
             gameFilePath = romFile.absolutePath
             systemDirectory = repository.systemDir.absolutePath
             savesDirectory = repository.savesDir.absolutePath
+            variables = coreVars
             saveRAMState = initialSram
             shader = shaderModes[currentShaderIndex].config
+            viewportAlignment = if (aspectModes[currentAspectIndex].id == "TOP_ALIGN") {
+                ViewportAlignment.TOP
+            } else {
+                ViewportAlignment.CENTER
+            }
             rumbleEventsEnabled = true
             preferLowLatencyAudio = true
         }
@@ -134,13 +169,7 @@ class GameActivity : AppCompatActivity(), InputManager.InputDeviceListener {
         lifecycle.addObserver(view)
 
         binding.retroContainer.removeAllViews()
-        binding.retroContainer.addView(
-            view,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-            ).apply { gravity = Gravity.CENTER },
-        )
+        binding.retroContainer.addView(view, buildAspectLayoutParams(aspectModes[currentAspectIndex].id))
 
         lifecycleScope.launch {
             view.getGLRetroEvents()
@@ -149,7 +178,8 @@ class GameActivity : AppCompatActivity(), InputManager.InputDeviceListener {
                     if (event is GLRetroView.GLRetroEvents.FrameRendered && !emulationReady) {
                         emulationReady = true
                         binding.loadingOverlay.visibility = View.GONE
-                        showToast("Nhấn Select + Start để mở menu")
+                        applyDualShockModeIfSupported(game, view)
+                        showToast("Select + Start để mở bảng điều khiển nhanh")
                     }
                 }
         }
@@ -160,8 +190,8 @@ class GameActivity : AppCompatActivity(), InputManager.InputDeviceListener {
                 .collect { errorCode ->
                     val detail = when (errorCode) {
                         GLRetroView.ERROR_LOAD_LIBRARY -> "Không nạp được core ${game.system.coreBaseName}"
-                        GLRetroView.ERROR_LOAD_GAME -> "Core không đọc được file ROM"
-                        GLRetroView.ERROR_GL_NOT_COMPATIBLE -> "TV không hỗ trợ OpenGL ES yêu cầu"
+                        GLRetroView.ERROR_LOAD_GAME -> "Core ${game.system.shortLabel} không đọc được file ROM này"
+                        GLRetroView.ERROR_GL_NOT_COMPATIBLE -> "TV không hỗ trợ OpenGL ES yêu cầu (N64 cần GLES 3)"
                         else -> "Mã lỗi giả lập: $errorCode"
                     }
                     showError(detail)
@@ -179,41 +209,132 @@ class GameActivity : AppCompatActivity(), InputManager.InputDeviceListener {
         }
     }
 
-    private fun setupPauseMenu() {
-        refreshPauseLabels()
+    private fun buildCoreVariables(game: GameItem): Array<Variable> {
+        if (game.system != ConsoleSystem.N64) return game.system.defaultVariables
+        val res = if (repository.isN64HighResEnabled(game.id)) "640x480" else "320x240"
+        return game.system.defaultVariables.map { v ->
+            if (v.key == "mupen64plus-43screensize") Variable(v.key, res) else v
+        }.toTypedArray()
+    }
+
+    private fun applyDualShockModeIfSupported(game: GameItem, view: GLRetroView) {
+        if (!game.system.supportsDualShock) return
+        val wantDualShock = repository.isDualShockEnabled(game.id)
+        runCatching {
+            val controllers = view.getControllers()
+            for (port in 0 until minOf(2, controllers.size)) {
+                val options = controllers[port]
+                val targetId = if (wantDualShock) {
+                    options.firstOrNull {
+                        it.description?.contains("dualshock", ignoreCase = true) == true
+                    }?.id ?: 1
+                } else {
+                    1 // Standard RetroPad
+                }
+                view.setControllerType(port, targetId)
+            }
+        }
+    }
+
+    private fun buildAspectLayoutParams(modeId: String): FrameLayout.LayoutParams {
+        val parentW = binding.retroContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val parentH = binding.retroContainer.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        return when (modeId) {
+            "FOUR_THREE" -> {
+                val targetW = minOf(parentW, (parentH * 4f / 3f).toInt())
+                FrameLayout.LayoutParams(targetW, parentH).apply { gravity = Gravity.CENTER }
+            }
+            else -> FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ).apply { gravity = Gravity.CENTER }
+        }
+    }
+
+    private fun applyAspectMode() {
+        val mode = aspectModes[currentAspectIndex]
+        val view = retroView ?: return
+        view.layoutParams = buildAspectLayoutParams(mode.id)
+        view.viewportAlignment = if (mode.id == "TOP_ALIGN") {
+            ViewportAlignment.TOP
+        } else {
+            ViewportAlignment.CENTER
+        }
+    }
+
+    private fun setupQuickPanel() {
+        refreshQuickPanelLabels()
         binding.btnErrorExit.setOnClickListener { finish() }
         binding.btnResume.setOnClickListener { hidePauseOverlay() }
         binding.btnQuickSave.setOnClickListener {
-            saveStateSlot()
+            saveStateSlot(currentSlot)
             hidePauseOverlay()
         }
         binding.btnQuickLoad.setOnClickListener {
-            loadStateSlot()
+            loadStateSlot(currentSlot)
             hidePauseOverlay()
+        }
+        binding.btnSlotCycle.setOnClickListener {
+            currentSlot = (currentSlot % 3) + 1
+            refreshQuickPanelLabels()
+            showToast("Đang chọn Slot lưu $currentSlot")
+        }
+        binding.btnReset.setOnClickListener {
+            retroView?.reset()
+            hidePauseOverlay()
+            showToast("Đã khởi động lại game")
+        }
+        binding.btnStickDpad.setOnClickListener {
+            val game = currentGame ?: return@setOnClickListener
+            val next = !gamepadManager.analogToDpad
+            gamepadManager.analogToDpad = next
+            repository.setStickToDpadEnabled(game.id, next)
+            refreshQuickPanelLabels()
+            showToast(if (next) "Cần trái → D-Pad: BẬT" else "Cần trái: Analog thuần")
+        }
+        binding.btnTurbo.setOnClickListener {
+            val next = !gamepadManager.turboEnabled
+            gamepadManager.turboEnabled = next
+            repository.setTurboEnabled(next)
+            refreshQuickPanelLabels()
+            showToast(if (next) "Turbo bắn liên thanh: BẬT" else "Turbo bắn liên thanh: TẮT")
+        }
+        binding.btnDualShock.setOnClickListener {
+            val game = currentGame ?: return@setOnClickListener
+            val next = !repository.isDualShockEnabled(game.id)
+            repository.setDualShockEnabled(game.id, next)
+            retroView?.let { applyDualShockModeIfSupported(game, it) }
+            refreshQuickPanelLabels()
+            showToast(if (next) "PS1 DualShock: BẬT" else "PS1 Tay cầm tiêu chuẩn")
+        }
+        binding.btnSwapPorts.setOnClickListener {
+            gamepadManager.swapPorts()
+            binding.tvPauseControllers.text = gamepadManager.getPlayerSummary()
+        }
+        binding.btnAspect.setOnClickListener {
+            currentAspectIndex = (currentAspectIndex + 1) % aspectModes.size
+            val mode = aspectModes[currentAspectIndex]
+            repository.setAspectMode(mode.id)
+            applyAspectMode()
+            refreshQuickPanelLabels()
+            showToast("Tỉ lệ: ${mode.label}")
         }
         binding.btnShader.setOnClickListener {
             currentShaderIndex = (currentShaderIndex + 1) % shaderModes.size
             val mode = shaderModes[currentShaderIndex]
             retroView?.shader = mode.config
             repository.setPreferredShader(mode.id)
-            refreshPauseLabels()
-            showToast("Hình ảnh: ${mode.label}")
+            refreshQuickPanelLabels()
+            showToast("Bộ lọc: ${mode.label}")
         }
-        binding.btnTurbo.setOnClickListener {
-            val next = !gamepadManager.turboEnabled
-            gamepadManager.turboEnabled = next
-            repository.setTurboEnabled(next)
-            refreshPauseLabels()
-            showToast(if (next) "Bắn liên thanh (Turbo): BẬT" else "Bắn liên thanh (Turbo): TẮT")
-        }
-        binding.btnSwapPorts.setOnClickListener {
-            gamepadManager.swapPorts()
-            binding.tvPauseControllers.text = gamepadManager.getPlayerSummary()
-        }
-        binding.btnReset.setOnClickListener {
-            retroView?.reset()
-            hidePauseOverlay()
-            showToast("Đã khởi động lại game")
+        binding.btnN64Res.setOnClickListener {
+            val game = currentGame ?: return@setOnClickListener
+            val next = !repository.isN64HighResEnabled(game.id)
+            repository.setN64HighResEnabled(game.id, next)
+            val res = if (next) "640x480" else "320x240"
+            retroView?.updateVariables(Variable("mupen64plus-43screensize", res))
+            refreshQuickPanelLabels()
+            showToast("N64 $res (khởi động lại game để áp dụng rõ nhất)")
         }
         binding.btnExit.setOnClickListener {
             saveSramSafely()
@@ -240,13 +361,37 @@ class GameActivity : AppCompatActivity(), InputManager.InputDeviceListener {
         })
     }
 
-    private fun refreshPauseLabels() {
-        binding.btnShader.text = "Hình ảnh: ${shaderModes[currentShaderIndex].label}"
-        binding.btnTurbo.text = if (gamepadManager.turboEnabled) {
-            "Turbo bắn liên thanh: BẬT"
+    private fun refreshQuickPanelLabels() {
+        val game = currentGame
+        binding.btnQuickSave.text = "Lưu nhanh  ·  Slot $currentSlot"
+        binding.btnQuickLoad.text = "Tải nhanh  ·  Slot $currentSlot"
+        binding.btnSlotCycle.text = "Đổi slot lưu: Slot $currentSlot / 3"
+        binding.btnStickDpad.text = if (gamepadManager.analogToDpad) {
+            "Cần trái → D-Pad: BẬT"
         } else {
-            "Turbo bắn liên thanh: TẮT"
+            "Cần trái → D-Pad: TẮT (Analog)"
         }
+        binding.btnTurbo.text = if (gamepadManager.turboEnabled) {
+            "Bắn liên thanh (Turbo): BẬT"
+        } else {
+            "Bắn liên thanh (Turbo): TẮT"
+        }
+        if (game != null && game.system.supportsDualShock) {
+            binding.btnDualShock.text = if (repository.isDualShockEnabled(game.id)) {
+                "PS1 DualShock: BẬT"
+            } else {
+                "PS1 DualShock: TẮT (Standard)"
+            }
+        }
+        if (game != null && game.system == ConsoleSystem.N64) {
+            binding.btnN64Res.text = if (repository.isN64HighResEnabled(game.id)) {
+                "Độ phân giải N64: 640×480"
+            } else {
+                "Độ phân giải N64: 320×240"
+            }
+        }
+        binding.btnAspect.text = "Tỉ lệ: ${aspectModes[currentAspectIndex].label}"
+        binding.btnShader.text = "Bộ lọc: ${shaderModes[currentShaderIndex].label}"
         binding.tvPauseControllers.text = gamepadManager.getPlayerSummary()
     }
 
@@ -261,7 +406,7 @@ class GameActivity : AppCompatActivity(), InputManager.InputDeviceListener {
         isPausedOverlayVisible = true
         retroView?.audioEnabled = false
         retroView?.frameSpeed = 0
-        refreshPauseLabels()
+        refreshQuickPanelLabels()
         binding.pauseOverlay.visibility = View.VISIBLE
         binding.btnResume.requestFocus()
     }
@@ -274,33 +419,33 @@ class GameActivity : AppCompatActivity(), InputManager.InputDeviceListener {
         retroView?.requestFocus()
     }
 
-    private fun saveStateSlot() {
+    private fun saveStateSlot(slot: Int) {
         val game = currentGame ?: return
         val view = retroView ?: return
         runCatching {
             val stateBytes = view.serializeState()
             if (stateBytes.isNotEmpty()) {
-                repository.stateFile(game, 1).writeBytes(stateBytes)
-                showToast("Đã lưu nhanh (Slot 1)")
+                repository.stateFile(game, slot).writeBytes(stateBytes)
+                showToast("Đã lưu nhanh · Slot $slot")
             } else {
-                showToast("Core chưa hỗ trợ lưu nhanh")
+                showToast("Core này chưa hỗ trợ lưu nhanh")
             }
         }.onFailure {
             showToast("Không lưu được trạng thái game")
         }
     }
 
-    private fun loadStateSlot() {
+    private fun loadStateSlot(slot: Int) {
         val game = currentGame ?: return
         val view = retroView ?: return
-        val file = repository.stateFile(game, 1)
+        val file = repository.stateFile(game, slot)
         if (!file.exists()) {
-            showToast("Chưa có bản lưu nhanh nào")
+            showToast("Slot $slot chưa có bản lưu")
             return
         }
         runCatching {
             val ok = view.unserializeState(file.readBytes())
-            showToast(if (ok) "Đã tải bản lưu Slot 1" else "Bản lưu không tương thích")
+            showToast(if (ok) "Đã tải Slot $slot" else "Bản lưu không tương thích")
         }.onFailure {
             showToast("Lỗi khi tải bản lưu")
         }
@@ -422,11 +567,8 @@ class GameActivity : AppCompatActivity(), InputManager.InputDeviceListener {
         }
     }
 
-    private data class ShaderMode(
-        val id: String,
-        val label: String,
-        val config: ShaderConfig,
-    )
+    private data class ShaderMode(val id: String, val label: String, val config: ShaderConfig)
+    private data class AspectMode(val id: String, val label: String)
 
     companion object {
         const val EXTRA_GAME_ID = "extra_game_id"

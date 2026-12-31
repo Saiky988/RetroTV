@@ -140,17 +140,18 @@ jobs:
             3. Tải file **`${{ steps.apk.outputs.path }}`** (**${{ steps.apk.outputs.size_mb }} MB**).
             4. Cho phép cài ứng dụng từ nguồn không xác định rồi bấm **Cài đặt**.
 
+            ## Điểm mới bản v2.0.0
+            - **Giao diện chuẩn Console (PS5 / Xbox)**: Hero stage full-bleed tự đổi ánh sáng nền, dock ngang + lưới 5 cột, Adaptive Icon & TV Banner mới, Quick Panel trượt từ cạnh phải khi mở menu trong game.
+            - **Mở rộng 9 core / 11 hệ máy**: bổ sung **Nintendo 64** (`mupen64plus_next_gles3` — hỗ trợ *Super Mario 64* ROM cá nhân), **PlayStation 1** (`pcsx_rearmed`, hỗ trợ DualShock), **Nintendo DS** (`melonds`), **PC Engine** (`mednafen_pce_fast`), **Atari 2600** (`stella`) bên cạnh NES, SNES, Sega Genesis/SMS/GG, GB/GBC/GBA.
+            - **Sửa triệt để lỗi joystick trái** trên game 2D (*Contra*, *Mario Bros*...): bộ gộp **Left Stick → D-Pad** 8 hướng có radial deadzone & hysteresis, kèm bật/tắt riêng từng game trong Quick Panel.
+            - **Web Transfer Portal mới**: giao diện matte graphite, kéo-thả nhiều file với thanh tiến trình % & tốc độ MB/s, quản lý/xóa game, tải ảnh bìa tùy chỉnh, giới hạn nâng lên **1.5 GB/file**.
+
             ## Tay cầm Xbox & Flydigi Dune Fox
             - **Bluetooth**: Giữ tổ hợp ghép nối (`[O] + [Y]` khoảng 3s) → kết nối **`Xbox Wireless Controller`** trên Android TV.
-            - **2.4GHz USB dongle / USB-C**: Cắm vào cổng USB của TV/Box.
-            - **2 người chơi (co-op)**: Kết nối 2 tay cầm, app tự chia **P1 / P2** (có nút đổi chỗ trong menu tạm dừng).
-            - **Mở menu trong game**: Nhấn **`Select + Start`** (hoặc `L1 + R1 + Start`, hoặc nút Menu trên remote).
-
-            ## Thêm game riêng của bạn
-            - Mở RetroTV → nhấn nút **`[Y]`** (hoặc nút **+ Thêm ROM**) → chọn **Wi-Fi** hoặc **USB**.
-            - Hoặc clone private và đặt ROM hợp pháp vào `app/src/main/assets/roms/<hệ>/` rồi chạy GitHub Actions build bản APK ~150 MB của riêng bạn.
+            - **2.4GHz USB dongle / USB-C**: Cắm thẳng cổng USB của TV/Box.
+            - **N64**: Cần trái = Analog 3D · Cần phải = 4 nút C · `LT` = `Z` · `A` = Nhảy · `X` = Đấm/Hành động.
+            - **Menu nhanh trong game**: **`Select + Start`** (hoặc `L1 + R1 + Start`, hoặc nút Menu remote).
 
             ## Giấy phép
-            - Mã nguồn app: **GPL-3.0** (sử dụng [LibretroDroid](https://github.com/Swordfish90/LibretroDroid)).
-            - Core giả lập (`fceumm`, `snes9x`, `genesis_plus_gx`, `mgba`) tải tự động từ buildbot Libretro khi build.
-            - ROM tích hợp sẵn trong bản public đều là **homebrew / utility mã nguồn mở hợp pháp** (xem `app/src/main/assets/roms/LICENSES.md`).
+            - Mã nguồn app: **GPL-3.0** (sử dụng [LibretroDroid 0.14.0](https://github.com/Swordfish90/LibretroDroid)).
+            - ROM tích hợp sẵn trong bản public đều là **homebrew / utility mã nguồn mở hợp pháp** (xem `app/src/main/assets/roms/LICENSES.md`). Không bao gồm ROM thương mại có bản quyền.

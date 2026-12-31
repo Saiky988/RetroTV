@@ -1,7 +1,5 @@
 package com.saiky.retrotv.ui
 
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -9,62 +7,37 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.saiky.retrotv.data.GameItem
-import com.saiky.retrotv.databinding.ItemGameCardBinding
+import com.saiky.retrotv.data.GameRepository
+import com.saiky.retrotv.databinding.ItemDockCardBinding
+import com.saiky.retrotv.databinding.ItemGridCardBinding
 
-class GameCardAdapter(
+class GameDockAdapter(
+    private val repository: GameRepository,
+    private val onFocusGame: (GameItem) -> Unit,
     private val onPlayClick: (GameItem) -> Unit,
     private val onLongPress: (GameItem) -> Unit,
-) : ListAdapter<GameItem, GameCardAdapter.GameViewHolder>(DIFF) {
+) : ListAdapter<GameItem, GameDockAdapter.DockViewHolder>(GAME_DIFF) {
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): GameViewHolder {
-        val binding = ItemGameCardBinding.inflate(
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): DockViewHolder {
+        val binding = ItemDockCardBinding.inflate(
             LayoutInflater.from(parent.context),
             parent,
             false,
         )
-        return GameViewHolder(binding)
+        return DockViewHolder(binding)
     }
 
-    override fun onBindViewHolder(holder: GameViewHolder, position: Int) {
+    override fun onBindViewHolder(holder: DockViewHolder, position: Int) {
         holder.bind(getItem(position))
     }
 
-    inner class GameViewHolder(
-        private val binding: ItemGameCardBinding,
+    inner class DockViewHolder(
+        private val binding: ItemDockCardBinding,
     ) : RecyclerView.ViewHolder(binding.root) {
 
         fun bind(item: GameItem) {
-            binding.tvGameTitle.text = item.title
-            binding.tvInitials.text = item.initials()
-            binding.tvSystemBadge.text = item.system.shortLabel
-            binding.tvPlayersBadge.text = if (item.players >= 2) "1–2P" else "1P"
-            binding.tvUserBadge.visibility = if (item.isUserAdded) View.VISIBLE else View.GONE
-
-            val metaParts = buildList {
-                add(item.system.displayName.substringBefore(" ("))
-                add(item.displaySize())
-                if (item.lastPlayedAt > 0L) add("Đã chơi")
-            }
-            binding.tvGameMeta.text = metaParts.joinToString(" • ")
-
-            val artBg = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(
-                    item.system.gradientStartHex.toInt(),
-                    item.system.gradientEndHex.toInt(),
-                ),
-            ).apply {
-                cornerRadius = 18f
-            }
-            binding.artworkContainer.background = artBg
-
-            val badgeBg = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 10f
-                setColor(item.system.accentColorHex.toInt())
-            }
-            binding.tvSystemBadge.background = badgeBg
-            binding.tvInitials.setTextColor(Color.WHITE)
+            binding.artwork.bind(item, repository.findUserCoverFile(item.id))
+            binding.tvFavMark.visibility = if (item.isFavorite) View.VISIBLE else View.GONE
 
             binding.cardRoot.setOnClickListener { onPlayClick(item) }
             binding.cardRoot.setOnLongClickListener {
@@ -72,26 +45,76 @@ class GameCardAdapter(
                 true
             }
             binding.cardRoot.setOnFocusChangeListener { view, hasFocus ->
-                val targetScale = if (hasFocus) 1.055f else 1.0f
+                val scale = if (hasFocus) 1.075f else 1.0f
+                val transY = if (hasFocus) -8f else 0f
                 view.animate()
-                    .scaleX(targetScale)
-                    .scaleY(targetScale)
-                    .setDuration(120L)
+                    .scaleX(scale)
+                    .scaleY(scale)
+                    .translationY(transY)
+                    .setDuration(140L)
                     .start()
-                view.elevation = if (hasFocus) 16f else 2f
+                view.elevation = if (hasFocus) 22f else 2f
+                if (hasFocus) onFocusGame(item)
             }
         }
     }
+}
 
-    companion object {
-        private val DIFF = object : DiffUtil.ItemCallback<GameItem>() {
-            override fun areItemsTheSame(oldItem: GameItem, newItem: GameItem): Boolean {
-                return oldItem.id == newItem.id
+class GameGridAdapter(
+    private val repository: GameRepository,
+    private val onFocusGame: (GameItem) -> Unit,
+    private val onPlayClick: (GameItem) -> Unit,
+    private val onLongPress: (GameItem) -> Unit,
+) : ListAdapter<GameItem, GameGridAdapter.GridViewHolder>(GAME_DIFF) {
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): GridViewHolder {
+        val binding = ItemGridCardBinding.inflate(
+            LayoutInflater.from(parent.context),
+            parent,
+            false,
+        )
+        return GridViewHolder(binding)
+    }
+
+    override fun onBindViewHolder(holder: GridViewHolder, position: Int) {
+        holder.bind(getItem(position))
+    }
+
+    inner class GridViewHolder(
+        private val binding: ItemGridCardBinding,
+    ) : RecyclerView.ViewHolder(binding.root) {
+
+        fun bind(item: GameItem) {
+            binding.artwork.bind(item, repository.findUserCoverFile(item.id))
+            binding.tvFavMark.visibility = if (item.isFavorite) View.VISIBLE else View.GONE
+            binding.tvGridTitle.text = item.title
+            binding.tvGridMeta.text = "${item.system.shortLabel}  ·  ${item.displaySize()}"
+
+            binding.cardRoot.setOnClickListener { onPlayClick(item) }
+            binding.cardRoot.setOnLongClickListener {
+                onLongPress(item)
+                true
             }
-
-            override fun areContentsTheSame(oldItem: GameItem, newItem: GameItem): Boolean {
-                return oldItem == newItem
+            binding.cardRoot.setOnFocusChangeListener { view, hasFocus ->
+                val scale = if (hasFocus) 1.055f else 1.0f
+                view.animate()
+                    .scaleX(scale)
+                    .scaleY(scale)
+                    .setDuration(130L)
+                    .start()
+                view.elevation = if (hasFocus) 18f else 2f
+                if (hasFocus) onFocusGame(item)
             }
         }
+    }
+}
+
+private val GAME_DIFF = object : DiffUtil.ItemCallback<GameItem>() {
+    override fun areItemsTheSame(oldItem: GameItem, newItem: GameItem): Boolean {
+        return oldItem.id == newItem.id
+    }
+
+    override fun areContentsTheSame(oldItem: GameItem, newItem: GameItem): Boolean {
+        return oldItem == newItem
     }
 }

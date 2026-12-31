@@ -7,11 +7,14 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import com.swordfish.libretrodroid.GLRetroView
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.sign
 
 /**
- * Handles Xbox-layout controllers (including Flydigi Dune Fox over Bluetooth / 2.4GHz / USB-C)
- * with dynamic 2-player port assignment, RetroPad button swapping, analog-to-DPad support,
- * L2/R2 trigger normalization, Select+Start pause combo, and optional 12 Hz turbo autofire.
+ * Handles Xbox-layout controllers (Flydigi Dune Fox over Bluetooth / 2.4GHz / USB-C)
+ * with dynamic 2-player assignment, RetroPad mapping, radial Left-Stick -> D-Pad mirroring
+ * (fixes joystick movement in 2D NES/SNES/Genesis/GB/GBA games like Contra & Mario Bros),
+ * N64 analog + right-stick C-button passthrough, optional NDS stylus pointer, and 12 Hz Turbo.
  */
 class GamepadControllerManager(
     private val onSendKey: (action: Int, retroKeyCode: Int, port: Int) -> Unit,
@@ -31,18 +34,37 @@ class GamepadControllerManager(
 
     private val lastL2State = mutableMapOf<Int, Boolean>()
     private val lastR2State = mutableMapOf<Int, Boolean>()
+    private val lastMirroredDpad = mutableMapOf<Int, Pair<Float, Float>>()
 
-    // Turbo / Autofire (~12 Hz toggle) for Contra-style games
-    var turboEnabled: Boolean = false
+    // Mirror Left Analog Stick -> D-Pad for 2D systems (NES/SNES/GBA/Genesis/etc.)
+    var analogToDpad: Boolean = true
         set(value) {
-            field = value
-            if (!value) {
-                stopTurbo()
+            if (field != value) {
+                field = value
+                if (!value) {
+                    lastMirroredDpad.keys.toList().forEach { port ->
+                        onSendMotion(GLRetroView.MOTION_SOURCE_DPAD, 0f, 0f, port)
+                    }
+                    lastMirroredDpad.clear()
+                }
             }
         }
 
+    // Optional right-stick touch stylus control for Nintendo DS
+    var rightStickAsStylus: Boolean = false
+    private var pointerX = 0.5f
+    private var pointerY = 0.72f
+    private var stylusTouchHeld = false
+
+    // Turbo / Autofire (~12 Hz toggle)
+    var turboEnabled: Boolean = false
+        set(value) {
+            field = value
+            if (!value) stopTurbo()
+        }
+
     private val handler = Handler(Looper.getMainLooper())
-    private val turboHeldKeys = mutableSetOf<Pair<Int, Int>>() // (port, retroKey)
+    private val turboHeldKeys = mutableSetOf<Pair<Int, Int>>()
     private var turboPulseHigh = false
     private var turboScheduled = false
 
@@ -63,17 +85,16 @@ class GamepadControllerManager(
 
     fun swapPorts() {
         swapped = !swapped
-        val label = if (swapped) "Đã đổi tay cầm: P1 ⇄ P2" else "Đã đặt lại tay cầm: mặc định"
-        onControllerStatus(label)
+        onControllerStatus(if (swapped) "Đã đổi tay cầm: P1 ⇄ P2" else "Đã đặt lại tay cầm mặc định")
     }
 
     fun getPlayerSummary(): String {
-        if (assignedDevices.isEmpty()) return "Chưa nhận tay cầm (dùng phím mũi tên / remote)"
+        if (assignedDevices.isEmpty()) return "Chưa nhận tay cầm — dùng D-Pad / remote TV"
         return assignedDevices.take(2).mapIndexed { index, deviceId ->
             val port = logicalPortForIndex(index) + 1
-            val name = InputDevice.getDevice(deviceId)?.name?.take(22) ?: "Tay cầm"
+            val name = InputDevice.getDevice(deviceId)?.name?.take(24) ?: "Tay cầm"
             "P$port: $name"
-        }.joinToString("  •  ")
+        }.joinToString("   •   ")
     }
 
     fun handleKeyEvent(event: KeyEvent): Boolean {
@@ -81,7 +102,6 @@ class GamepadControllerManager(
         val action = event.action
         if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return false
 
-        // Ignore volume keys so TV remote volume still works normally
         if (keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
             keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
             keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
@@ -89,18 +109,23 @@ class GamepadControllerManager(
             return false
         }
 
-        // TV remote menu button directly opens Pause overlay
         if (keyCode == KeyEvent.KEYCODE_MENU && action == KeyEvent.ACTION_DOWN) {
             onPauseCombo()
             return true
         }
 
-        val isGamepadKey = keyCode in HANDLED_KEYS
-        if (!isGamepadKey) return false
+        if (keyCode !in HANDLED_KEYS) return false
 
         val port = resolvePort(event.device)
 
-        // Track pause combos (Select + Start, OR L1 + R1 + Start)
+        // NDS stylus click with R3
+        if (rightStickAsStylus && keyCode == KeyEvent.KEYCODE_BUTTON_THUMBR) {
+            stylusTouchHeld = action == KeyEvent.ACTION_DOWN
+            emitStylus(port)
+            return true
+        }
+
+        // Pause combo (Select + Start OR L1 + R1 + Start)
         when (keyCode) {
             KeyEvent.KEYCODE_BUTTON_START -> updateSet(pressedStart, port, action)
             KeyEvent.KEYCODE_BUTTON_SELECT -> updateSet(pressedSelect, port, action)
@@ -110,7 +135,6 @@ class GamepadControllerManager(
         if (checkPauseCombo(port)) {
             if (!pauseLatch) {
                 pauseLatch = true
-                // Release Start/Select inside emulator before pausing
                 onSendKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BUTTON_START, port)
                 onSendKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BUTTON_SELECT, port)
                 onPauseCombo()
@@ -120,10 +144,8 @@ class GamepadControllerManager(
             pauseLatch = false
         }
 
-        // Map Xbox / Flydigi face buttons to RetroPad layout (matches LibretroDroid GamepadsManager)
         val retroKey = mapToRetroPad(keyCode)
 
-        // Handle Turbo A/B autofire (RetroPad A/B = Xbox B/A)
         if (turboEnabled && retroKey in TURBO_CANDIDATE_KEYS) {
             val pair = port to retroKey
             if (action == KeyEvent.ACTION_DOWN) {
@@ -149,19 +171,64 @@ class GamepadControllerManager(
 
         val port = resolvePort(event.device)
 
-        val hatX = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_HAT_X))
-        val hatY = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_HAT_Y))
-        onSendMotion(GLRetroView.MOTION_SOURCE_DPAD, hatX, hatY, port)
+        val hatX = applyAxisDeadzone(event.getAxisValue(MotionEvent.AXIS_HAT_X), HAT_DEADZONE)
+        val hatY = applyAxisDeadzone(event.getAxisValue(MotionEvent.AXIS_HAT_Y), HAT_DEADZONE)
 
-        val stickX = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_X))
-        val stickY = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Y))
+        val rawStickX = event.getAxisValue(MotionEvent.AXIS_X)
+        val rawStickY = event.getAxisValue(MotionEvent.AXIS_Y)
+        val (stickX, stickY) = applyRadialDeadzone(rawStickX, rawStickY, ANALOG_DEADZONE)
+
+        // Always feed true analog values so N64 / PS1 DualShock work at full precision
         onSendMotion(GLRetroView.MOTION_SOURCE_ANALOG_LEFT, stickX, stickY, port)
 
-        val rightX = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_Z))
-        val rightY = applyDeadzone(event.getAxisValue(MotionEvent.AXIS_RZ))
-        onSendMotion(GLRetroView.MOTION_SOURCE_ANALOG_RIGHT, rightX, rightY, port)
+        // Combine physical D-Pad HAT + Left Analog Stick into MOTION_SOURCE_DPAD for 2D cores.
+        // LibretroDroid's Input::getInputState only reads dpadXAxis/dpadYAxis for RETRO_DEVICE_JOYPAD.
+        val outDpadX: Float
+        val outDpadY: Float
+        if (hatX != 0f || hatY != 0f) {
+            outDpadX = sign(hatX)
+            outDpadY = sign(hatY)
+        } else if (analogToDpad) {
+            val prev = lastMirroredDpad[port] ?: (0f to 0f)
+            val stickMag = hypot(rawStickX, rawStickY)
+            val enterThreshold = if (prev.first != 0f || prev.second != 0f) {
+                STICK_DPAD_RELEASE_THRESHOLD
+            } else {
+                STICK_DPAD_PRESS_THRESHOLD
+            }
+            if (stickMag >= enterThreshold) {
+                outDpadX = if (abs(rawStickX) >= STICK_AXIS_MIN) sign(rawStickX) else 0f
+                outDpadY = if (abs(rawStickY) >= STICK_AXIS_MIN) sign(rawStickY) else 0f
+            } else {
+                outDpadX = 0f
+                outDpadY = 0f
+            }
+        } else {
+            outDpadX = 0f
+            outDpadY = 0f
+        }
 
-        // Hall-effect analog triggers (Flydigi Dune Fox / Xbox) -> digital L2/R2
+        val currentDpad = outDpadX to outDpadY
+        if (lastMirroredDpad[port] != currentDpad) {
+            lastMirroredDpad[port] = currentDpad
+            onSendMotion(GLRetroView.MOTION_SOURCE_DPAD, outDpadX, outDpadY, port)
+        }
+
+        // Right Stick: N64 C-buttons / PS1 right analog / NDS stylus pointer
+        val rawRightX = event.getAxisValue(MotionEvent.AXIS_Z)
+        val rawRightY = event.getAxisValue(MotionEvent.AXIS_RZ)
+        val (rightX, rightY) = applyRadialDeadzone(rawRightX, rawRightY, ANALOG_DEADZONE)
+        if (rightStickAsStylus) {
+            if (rightX != 0f || rightY != 0f) {
+                pointerX = (pointerX + rightX * 0.03f).coerceIn(0f, 1f)
+                pointerY = (pointerY + rightY * 0.03f).coerceIn(0.5f, 1f)
+                emitStylus(port)
+            }
+        } else {
+            onSendMotion(GLRetroView.MOTION_SOURCE_ANALOG_RIGHT, rightX, rightY, port)
+        }
+
+        // Hall-effect analog triggers (Flydigi Dune Fox / Xbox) -> digital L2/R2 (Z on N64)
         val l2Pressed = maxOf(
             event.getAxisValue(MotionEvent.AXIS_LTRIGGER),
             event.getAxisValue(MotionEvent.AXIS_BRAKE),
@@ -197,12 +264,22 @@ class GamepadControllerManager(
         pressedSelect.clear()
         pressedL1.clear()
         pressedR1.clear()
+        lastMirroredDpad.clear()
+        stylusTouchHeld = false
         pauseLatch = false
     }
 
     fun onDeviceDisconnected(deviceId: Int) {
         if (assignedDevices.remove(deviceId)) {
             onControllerStatus("Một tay cầm đã ngắt kết nối")
+        }
+    }
+
+    private fun emitStylus(port: Int) {
+        if (stylusTouchHeld) {
+            onSendMotion(GLRetroView.MOTION_SOURCE_POINTER, pointerX, pointerY, port)
+        } else {
+            onSendMotion(GLRetroView.MOTION_SOURCE_POINTER, -1f, -1f, port)
         }
     }
 
@@ -216,7 +293,6 @@ class GamepadControllerManager(
         val id = device.id
         var idx = assignedDevices.indexOf(id)
         if (idx == -1) {
-            // Prune stale disconnected IDs before assigning
             assignedDevices.removeAll { InputDevice.getDevice(it) == null }
             idx = assignedDevices.indexOf(id)
         }
@@ -235,8 +311,8 @@ class GamepadControllerManager(
 
     private fun mapToRetroPad(keyCode: Int): Int {
         return when (keyCode) {
-            // Android/Xbox bottom=A, right=B, left=X, top=Y
-            // RetroPad/SNES bottom=B, right=A, left=Y, top=X
+            // Xbox/Flydigi bottom=A, right=B, left=X, top=Y -> RetroPad bottom=B, right=A, left=Y, top=X
+            // Also natural for N64: Xbox A (bottom) = N64 A (Jump), Xbox X (left) = N64 B (Attack)
             KeyEvent.KEYCODE_BUTTON_A -> KeyEvent.KEYCODE_BUTTON_B
             KeyEvent.KEYCODE_BUTTON_B -> KeyEvent.KEYCODE_BUTTON_A
             KeyEvent.KEYCODE_BUTTON_X -> KeyEvent.KEYCODE_BUTTON_Y
@@ -257,7 +333,16 @@ class GamepadControllerManager(
         return selectStart || shoulderStart
     }
 
-    private fun applyDeadzone(value: Float): Float = if (abs(value) < DEADZONE) 0f else value
+    private fun applyAxisDeadzone(value: Float, deadzone: Float): Float {
+        return if (abs(value) < deadzone) 0f else value
+    }
+
+    private fun applyRadialDeadzone(x: Float, y: Float, deadzone: Float): Pair<Float, Float> {
+        val mag = hypot(x, y)
+        if (mag < deadzone) return 0f to 0f
+        val scale = ((mag - deadzone) / (1f - deadzone)).coerceIn(0f, 1f) / mag
+        return (x * scale).coerceIn(-1f, 1f) to (y * scale).coerceIn(-1f, 1f)
+    }
 
     private fun startTurboIfNeeded() {
         if (!turboScheduled && turboEnabled) {
@@ -277,9 +362,15 @@ class GamepadControllerManager(
     }
 
     companion object {
-        private const val DEADZONE = 0.2f
+        private const val HAT_DEADZONE = 0.25f
+        private const val ANALOG_DEADZONE = 0.14f
+        // Hysteresis prevents direction jitter right at the stick boundary
+        private const val STICK_DPAD_PRESS_THRESHOLD = 0.35f
+        private const val STICK_DPAD_RELEASE_THRESHOLD = 0.26f
+        // ~22 deg diagonal cone so 8-way Contra aiming feels crisp and deliberate
+        private const val STICK_AXIS_MIN = 0.24f
         private const val TRIGGER_THRESHOLD = 0.5f
-        private const val TURBO_INTERVAL_MS = 42L // ~12 pulses/sec
+        private const val TURBO_INTERVAL_MS = 42L
 
         private val TURBO_CANDIDATE_KEYS = setOf(
             KeyEvent.KEYCODE_BUTTON_A,

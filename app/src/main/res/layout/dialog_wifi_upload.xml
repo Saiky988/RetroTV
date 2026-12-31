@@ -4,55 +4,101 @@
     android:layout_height="wrap_content"
     android:background="@drawable/bg_dialog_panel"
     android:orientation="vertical"
-    android:padding="26dp">
+    android:padding="28dp">
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Thêm game vào RetroTV"
-        android:textColor="@color/accent_cyan"
-        android:textSize="22sp"
-        android:textStyle="bold" />
+        android:fontFamily="sans-serif-medium"
+        android:letterSpacing="0.14"
+        android:text="CỔNG TRUYỀN DỮ LIỆU"
+        android:textColor="@color/text_muted"
+        android:textSize="11sp" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:fontFamily="sans-serif-medium"
+        android:text="Gửi game từ điện thoại hoặc máy tính"
+        android:textColor="@color/bone_white"
+        android:textSize="22sp" />
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:text="Cách 1 — Gửi qua Wi-Fi (trình duyệt điện thoại / máy tính):"
-        android:textColor="@color/text_primary"
-        android:textSize="14sp"
-        android:textStyle="bold" />
+        android:lineSpacingMultiplier="1.35"
+        android:text="Mở địa chỉ bên dưới bằng trình duyệt trên cùng mạng Wi-Fi để tải ROM (NES, SNES, N64, PS1, Sega, GB/GBA, NDS, PCE, Atari), ảnh bìa, hoặc xóa game cũ."
+        android:textColor="@color/text_secondary"
+        android:textSize="13sp" />
 
     <TextView
         android:id="@+id/tvWifiUrl"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:background="#0D1117"
+        android:layout_marginTop="18dp"
+        android:background="#0A0B0E"
+        android:fontFamily="sans-serif-medium"
         android:gravity="center"
-        android:padding="14dp"
+        android:letterSpacing="0.03"
+        android:padding="16dp"
         android:text="http://192.168.1.x:8080"
-        android:textColor="#FBBF24"
-        android:textSize="22sp"
-        android:textStyle="bold" />
+        android:textColor="@color/bone_white"
+        android:textSize="24sp" />
+
+    <TextView
+        android:id="@+id/tvWifiStorage"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:gravity="center"
+        android:text="Bộ nhớ trống trên TV: --"
+        android:textColor="@color/text_muted"
+        android:textSize="12sp" />
 
     <TextView
         android:id="@+id/tvWifiStatus"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:textColor="@color/text_secondary"
+        android:layout_marginTop="6dp"
+        android:gravity="center"
+        android:textColor="@color/status_connected"
         android:textSize="13sp" />
 
-    <TextView
-        android:id="@+id/btnPickFile"
-        style="@style/PauseMenuButton"
-        android:layout_marginTop="18dp"
-        android:text="Cách 2 — Chọn file từ USB / Bộ nhớ TV" />
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:orientation="horizontal">
 
-    <TextView
-        android:id="@+id/btnCloseWifi"
-        style="@style/PauseMenuButton"
-        android:text="Đóng" />
+        <TextView
+            android:id="@+id/btnPickFile"
+            android:layout_width="0dp"
+            android:layout_height="46dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_cta_secondary"
+            android:clickable="true"
+            android:focusable="true"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:text="Chọn từ USB / Bộ nhớ"
+            android:textColor="@color/bone_white"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/btnCloseWifi"
+            android:layout_width="128dp"
+            android:layout_height="46dp"
+            android:layout_marginStart="12dp"
+            android:background="@drawable/bg_cta_primary"
+            android:clickable="true"
+            android:focusable="true"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:text="Đóng"
+            android:textColor="@color/ink_dark"
+            android:textSize="14sp" />
+    </LinearLayout>
 
 </LinearLayout>

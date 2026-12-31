@@ -2,8 +2,9 @@
 set -euo pipefail
 
 # Download Libretro Android cores into app/src/main/jniLibs/<abi>/
-# Defaults to 4 lightweight retro cores (~5.6 MB total across both ABIs).
-# Optional: set INCLUDE_ARCADE=1 to also include fbneo (+~36 MB for both ABIs).
+# Default 9 cores (~15.5 MB total compressed across arm64-v8a + armeabi-v7a):
+#   NES, SNES, N64, PS1, Sega Genesis/SMS/GG, GB/GBC/GBA, NDS, PC Engine, Atari 2600.
+# Optional: INCLUDE_ARCADE=1 adds fbneo (+~35 MB across both ABIs).
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 JNI_DIR="$ROOT_DIR/app/src/main/jniLibs"
@@ -11,7 +12,17 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 ABIS=("arm64-v8a" "armeabi-v7a")
-CORES=("fceumm" "snes9x" "genesis_plus_gx" "mgba")
+CORES=(
+  "fceumm"
+  "snes9x"
+  "mupen64plus_next_gles3"
+  "pcsx_rearmed"
+  "genesis_plus_gx"
+  "mgba"
+  "melonds"
+  "mednafen_pce_fast"
+  "stella"
+)
 if [[ "${INCLUDE_ARCADE:-0}" == "1" ]]; then
   CORES+=("fbneo")
 fi
@@ -41,5 +52,5 @@ for abi in "${ABIS[@]}"; do
   done
 done
 
-echo "Done fetching cores into $JNI_DIR"
+echo "Done fetching ${#CORES[@]} cores x ${#ABIS[@]} ABIs into $JNI_DIR"
 du -sh "$JNI_DIR"/*

@@ -86,8 +86,8 @@ android {
     }
 
     androidResources {
-        // Avoid double-compressing zipped ROMs so extraction stays instant
-        noCompress += listOf("zip", "7z")
+        // Avoid double-compressing zipped ROMs and large disc/cartridge images
+        noCompress += listOf("zip", "7z", "chd", "pbp", "z64", "n64", "v64")
     }
 }
 
@@ -99,5 +99,5 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.google.code.gson:gson:2.11.0")
-    implementation("com.github.Swordfish90:LibretroDroid:0.13.2")
+    implementation("com.github.Swordfish90:LibretroDroid:0.14.0")
 }

@@ -1,5 +1,7 @@
 package com.saiky.retrotv.net
 
+import android.content.Context
+import android.os.Build
 import com.saiky.retrotv.data.ConsoleSystem
 import com.saiky.retrotv.data.GameRepository
 import java.io.BufferedInputStream
@@ -17,13 +19,15 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Lightweight local Wi-Fi HTTP server so users can optionally upload extra ROMs
- * straight from a phone or PC browser on the same home network without USB drives.
+ * Local Wi-Fi Transfer Portal HTTP server for RetroTV.
+ * Serves assets/web/upload.html and exposes streaming upload (up to 1.5 GB for PS1/N64),
+ * custom cover art upload, library listing, and delete endpoints on the home LAN.
  */
 class WifiUploadServer(
+    private val context: Context,
     private val repository: GameRepository,
     private val port: Int = 8080,
-    private val onRomUploaded: (fileName: String, system: ConsoleSystem) -> Unit,
+    private val onLibraryChanged: (statusMessage: String) -> Unit,
 ) {
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
@@ -65,8 +69,8 @@ class WifiUploadServer(
 
     private fun handleClient(client: Socket) {
         client.use { socket ->
-            socket.soTimeout = 30_000
-            val input = BufferedInputStream(socket.getInputStream())
+            socket.soTimeout = 120_000
+            val input = BufferedInputStream(socket.getInputStream(), 64 * 1024)
             val output = socket.getOutputStream()
 
             val requestLine = readLineAscii(input) ?: return
@@ -95,11 +99,17 @@ class WifiUploadServer(
 
             when {
                 method == "GET" && (path == "/" || path == "/index.html") -> {
-                    writeResponse(output, 200, "OK", "text/html; charset=utf-8", UPLOAD_PAGE_HTML.toByteArray(Charsets.UTF_8))
+                    val html = loadUploadHtml()
+                    writeResponse(output, 200, "OK", "text/html; charset=utf-8", html)
                 }
-                method == "PUT" && path == "/upload" -> {
-                    handleUpload(input, output, query, headers)
-                }
+                method == "GET" && path == "/api/library" -> handleLibrary(output)
+                method == "GET" && path == "/api/cover" -> handleGetCover(output, query)
+                method == "PUT" && (path == "/upload" || path == "/api/upload") ->
+                    handleUploadRom(input, output, query, headers)
+                method == "PUT" && path == "/api/cover" ->
+                    handleUploadCover(input, output, query, headers)
+                method == "DELETE" && path == "/api/rom" ->
+                    handleDeleteRom(output, query)
                 else -> {
                     writeResponse(output, 404, "Not Found", "text/plain; charset=utf-8", "Not found".toByteArray(Charsets.UTF_8))
                 }
@@ -107,7 +117,51 @@ class WifiUploadServer(
         }
     }
 
-    private fun handleUpload(
+    private fun handleLibrary(output: OutputStream) {
+        val games = repository.loadAllGames()
+        val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+        val freeBytes = repository.getAvailableStorageBytes()
+        val totalBytes = repository.getTotalStorageBytes()
+
+        val sb = StringBuilder(4096)
+        sb.append("{")
+        sb.append("\"device\":").append(jsonString(deviceName)).append(",")
+        sb.append("\"freeBytes\":").append(freeBytes).append(",")
+        sb.append("\"totalBytes\":").append(totalBytes).append(",")
+        sb.append("\"games\":[")
+        games.forEachIndexed { idx, g ->
+            if (idx > 0) sb.append(",")
+            val hasCover = repository.findUserCoverFile(g.id) != null || g.coverAssetPath != null
+            sb.append("{")
+            sb.append("\"id\":").append(jsonString(g.id)).append(",")
+            sb.append("\"title\":").append(jsonString(g.title)).append(",")
+            sb.append("\"system\":").append(jsonString(g.system.id)).append(",")
+            sb.append("\"systemLabel\":").append(jsonString(g.system.shortLabel)).append(",")
+            sb.append("\"sizeBytes\":").append(g.sizeBytes).append(",")
+            sb.append("\"userAdded\":").append(g.isUserAdded).append(",")
+            sb.append("\"hasCover\":").append(hasCover)
+            sb.append("}")
+        }
+        sb.append("]}")
+        writeJson(output, 200, "OK", sb.toString())
+    }
+
+    private fun handleGetCover(output: OutputStream, query: String) {
+        val id = parseQuery(query)["id"].orEmpty()
+        val file = repository.findUserCoverFile(id)
+        if (file == null || !file.isFile) {
+            writeResponse(output, 404, "Not Found", "text/plain", ByteArray(0))
+            return
+        }
+        val mime = when (file.extension.lowercase(Locale.ROOT)) {
+            "jpg", "jpeg" -> "image/jpeg"
+            "webp" -> "image/webp"
+            else -> "image/png"
+        }
+        writeResponse(output, 200, "OK", mime, file.readBytes())
+    }
+
+    private fun handleUploadRom(
         input: InputStream,
         output: OutputStream,
         query: String,
@@ -123,13 +177,15 @@ class WifiUploadServer(
             return
         }
         if (contentLength <= 0L || contentLength > GameRepository.MAX_SINGLE_ROM_BYTES) {
-            writeJson(output, 413, "Payload Too Large", """{"ok":false,"error":"Kích thước file phải từ 1B đến 64MB"}""")
+            writeJson(output, 413, "Payload Too Large", """{"ok":false,"error":"Kích thước file phải từ 1B đến 1.5 GB"}""")
             return
         }
 
         val ext = rawName.substringAfterLast('.', "").lowercase(Locale.ROOT)
         val system = if (systemId.isNotEmpty() && systemId != "auto") {
             ConsoleSystem.fromId(systemId)
+        } else if (ext == "zip" || ext == "bin") {
+            null
         } else {
             ConsoleSystem.detectFromExtension(ext)
         }
@@ -138,17 +194,16 @@ class WifiUploadServer(
                 output,
                 400,
                 "Bad Request",
-                """{"ok":false,"error":"File .$ext cần chọn hệ máy thủ công (NES/SNES/Sega/GB/GBA)"}""",
+                """{"ok":false,"error":"Hãy chọn hệ máy cho file .$ext trước khi gửi"}""",
             )
             return
         }
 
         val boundedStream = BoundedInputStream(input, contentLength)
-        val result = runCatching {
+        runCatching {
             repository.saveUserRomStream(boundedStream, rawName, system)
-        }
-        result.onSuccess { saved ->
-            onRomUploaded(saved.name, system)
+        }.onSuccess { saved ->
+            onLibraryChanged("Đã nhận: ${saved.name} (${system.shortLabel})")
             writeJson(
                 output,
                 200,
@@ -162,6 +217,61 @@ class WifiUploadServer(
                 "Bad Request",
                 """{"ok":false,"error":${jsonString(err.message ?: "Lỗi lưu file")}}""",
             )
+        }
+    }
+
+    private fun handleUploadCover(
+        input: InputStream,
+        output: OutputStream,
+        query: String,
+        headers: Map<String, String>,
+    ) {
+        val params = parseQuery(query)
+        val gameId = params["id"]?.trim().orEmpty()
+        val rawName = params["name"]?.trim().orEmpty().ifEmpty { "cover.png" }
+        val contentLength = headers["content-length"]?.toLongOrNull() ?: -1L
+
+        if (gameId.isEmpty() || contentLength <= 0L || contentLength > GameRepository.MAX_COVER_BYTES) {
+            writeJson(output, 400, "Bad Request", """{"ok":false,"error":"Ảnh bìa không hợp lệ (tối đa 8 MB)"}""")
+            return
+        }
+
+        val boundedStream = BoundedInputStream(input, contentLength)
+        runCatching {
+            repository.saveUserCoverStream(gameId, rawName, boundedStream)
+        }.onSuccess {
+            onLibraryChanged("Đã cập nhật ảnh bìa")
+            writeJson(output, 200, "OK", """{"ok":true}""")
+        }.onFailure { err ->
+            writeJson(
+                output,
+                400,
+                "Bad Request",
+                """{"ok":false,"error":${jsonString(err.message ?: "Lỗi lưu ảnh bìa")}}""",
+            )
+        }
+    }
+
+    private fun handleDeleteRom(output: OutputStream, query: String) {
+        val id = parseQuery(query)["id"]?.trim().orEmpty()
+        if (id.isEmpty()) {
+            writeJson(output, 400, "Bad Request", """{"ok":false,"error":"Thiếu ID game"}""")
+            return
+        }
+        val deleted = repository.deleteUserGameById(id)
+        if (deleted) {
+            onLibraryChanged("Đã xóa 1 game khỏi TV")
+            writeJson(output, 200, "OK", """{"ok":true}""")
+        } else {
+            writeJson(output, 403, "Forbidden", """{"ok":false,"error":"Không thể xóa game tích hợp sẵn"}""")
+        }
+    }
+
+    private fun loadUploadHtml(): ByteArray {
+        return runCatching {
+            context.assets.open("web/upload.html").use { it.readBytes() }
+        }.getOrElse {
+            "RetroTV Transfer Portal asset missing".toByteArray(Charsets.UTF_8)
         }
     }
 
@@ -180,6 +290,7 @@ class WifiUploadServer(
             append("HTTP/1.1 $code $reason\r\n")
             append("Content-Type: $contentType\r\n")
             append("Content-Length: ${body.size}\r\n")
+            append("Cache-Control: no-store\r\n")
             append("Connection: close\r\n\r\n")
         }
         output.write(header.toByteArray(Charsets.US_ASCII))
@@ -259,77 +370,5 @@ class WifiUploadServer(
             if (n > 0) remaining -= n.toLong()
             return n
         }
-    }
-
-    companion object {
-        private val UPLOAD_PAGE_HTML = """
-            <!doctype html>
-            <html lang="vi">
-            <head>
-              <meta charset="utf-8" />
-              <meta name="viewport" content="width=device-width,initial-scale=1" />
-              <title>RetroTV - Thêm ROM qua Wi-Fi</title>
-              <style>
-                * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-                body { margin: 0; padding: 24px; background: #0d1117; color: #f0f6fc; display: flex; justify-content: center; }
-                .card { width: 100%; max-width: 520px; background: #161b22; border: 1px solid #30363d; border-radius: 16px; padding: 24px; }
-                h1 { margin: 0 0 8px; font-size: 22px; color: #22d3ee; }
-                p { margin: 0 0 18px; color: #9ca3af; font-size: 14px; line-height: 1.5; }
-                label { display: block; font-size: 13px; color: #c9d1d9; margin: 12px 0 6px; }
-                select, input[type=file] { width: 100%; padding: 12px; border-radius: 10px; border: 1px solid #30363d; background: #0d1117; color: #f0f6fc; }
-                button { width: 100%; margin-top: 18px; padding: 14px; border: 0; border-radius: 10px; background: #22d3ee; color: #0b1120; font-size: 16px; font-weight: 700; cursor: pointer; }
-                button:disabled { opacity: 0.5; }
-                #log { margin-top: 16px; font-size: 14px; white-space: pre-line; color: #a7f3d0; }
-                .err { color: #fca5a5 !important; }
-              </style>
-            </head>
-            <body>
-              <div class="card">
-                <h1>RetroTV • Gửi ROM lên TV</h1>
-                <p>Hỗ trợ: .nes, .sfc, .smc, .md, .bin, .gen, .sms, .gg, .gb, .gbc, .gba hoặc .zip (tối đa 64 MB/file). Chỉ dùng ROM hợp pháp bạn sở hữu.</p>
-                <label for="system">Hệ máy</label>
-                <select id="system">
-                  <option value="auto">Tự nhận diện theo đuôi file</option>
-                  <option value="nes">NES (4 nút)</option>
-                  <option value="snes">SNES (Đĩa mềm)</option>
-                  <option value="genesis">Sega Genesis</option>
-                  <option value="gb">Game Boy</option>
-                  <option value="gbc">Game Boy Color</option>
-                  <option value="gba">Game Boy Advance</option>
-                </select>
-                <label for="files">Chọn một hoặc nhiều file game</label>
-                <input id="files" type="file" multiple accept=".nes,.sfc,.smc,.md,.bin,.gen,.sms,.gg,.gb,.gbc,.gba,.zip" />
-                <button id="send">Gửi lên Android TV</button>
-                <div id="log"></div>
-              </div>
-              <script>
-                const btn = document.getElementById('send');
-                const log = document.getElementById('log');
-                btn.onclick = async () => {
-                  const files = Array.from(document.getElementById('files').files || []);
-                  const sys = document.getElementById('system').value;
-                  if (!files.length) { log.className = 'err'; log.textContent = 'Chưa chọn file nào.'; return; }
-                  btn.disabled = true;
-                  log.className = '';
-                  const lines = [];
-                  for (const f of files) {
-                    log.textContent = 'Đang gửi: ' + f.name + '...';
-                    try {
-                      const url = '/upload?name=' + encodeURIComponent(f.name) + '&system=' + encodeURIComponent(sys);
-                      const res = await fetch(url, { method: 'PUT', body: f });
-                      const data = await res.json();
-                      if (data.ok) lines.push('✓ ' + data.name + ' [' + data.system + ']');
-                      else lines.push('✗ ' + f.name + ': ' + (data.error || 'Lỗi'));
-                    } catch (e) {
-                      lines.push('✗ ' + f.name + ': Mất kết nối');
-                    }
-                  }
-                  log.textContent = lines.join('\n');
-                  btn.disabled = false;
-                };
-              </script>
-            </body>
-            </html>
-        """.trimIndent()
     }
 }

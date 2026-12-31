@@ -15,10 +15,16 @@ from pathlib import Path
 SYSTEM_EXTS = {
     "nes": {"nes", "fds", "unf", "unif"},
     "snes": {"sfc", "smc", "fig", "swc"},
+    "n64": {"z64", "n64", "v64", "ndd"},
+    "psx": {"chd", "pbp", "iso", "cue", "m3u", "ccd"},
     "genesis": {"md", "gen", "smd", "bin", "sms", "gg"},
     "gb": {"gb"},
     "gbc": {"gbc"},
     "gba": {"gba"},
+    "nds": {"nds", "dsi"},
+    "pce": {"pce"},
+    "atari2600": {"a26"},
+    "fbneo": {"neo"},
 }
 
 
@@ -30,7 +36,9 @@ def format_title(stem: str) -> str:
     return title or stem
 
 
-def inspect_zip_ext(zip_path: Path, valid_exts: set[str]) -> str | None:
+def inspect_zip_ext(zip_path: Path, valid_exts: set[str], sys_id: str) -> str | None:
+    if sys_id == "fbneo":
+        return "zip"
     try:
         with zipfile.ZipFile(zip_path, "r") as zf:
             for info in zf.infolist():
@@ -42,6 +50,15 @@ def inspect_zip_ext(zip_path: Path, valid_exts: set[str]) -> str | None:
                     return ext
     except zipfile.BadZipFile:
         return None
+    return None
+
+
+def find_cover_asset(covers_dir: Path, game_id: str, stem: str) -> str | None:
+    for base in (game_id, stem):
+        for ext in ("png", "jpg", "jpeg", "webp"):
+            candidate = covers_dir / f"{base}.{ext}"
+            if candidate.is_file():
+                return f"covers/{candidate.name}"
     return None
 
 
@@ -59,6 +76,7 @@ def main() -> int:
 
     roms_dir: Path = args.roms_dir
     roms_dir.mkdir(parents=True, exist_ok=True)
+    covers_dir = roms_dir.parent / "covers"
 
     metadata_path = roms_dir / "metadata.json"
     overrides: dict[str, dict] = {}
@@ -76,7 +94,7 @@ def main() -> int:
             if not file_path.is_file():
                 continue
             ext = file_path.suffix.lstrip(".").lower()
-            if ext in valid_exts and args.zip_raw:
+            if ext in valid_exts and args.zip_raw and sys_id not in ("psx", "fbneo"):
                 zip_target = file_path.with_suffix(".zip")
                 with zipfile.ZipFile(zip_target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
                     zf.write(file_path, arcname=file_path.name)
@@ -85,7 +103,7 @@ def main() -> int:
                 ext = "zip"
 
             if ext == "zip":
-                entry_ext = inspect_zip_ext(file_path, valid_exts)
+                entry_ext = inspect_zip_ext(file_path, valid_exts, sys_id)
                 if not entry_ext:
                     print(f"[warn] Skipping {file_path}: no valid {sys_id} ROM inside zip")
                     continue
@@ -100,6 +118,8 @@ def main() -> int:
             per_system_bytes[sys_id] += size_bytes
 
             gid = meta.get("id") or f"{sys_id}_{hashlib.sha1(rel_key.encode()).hexdigest()[:10]}"
+            cover_asset = meta.get("coverAssetPath") or find_cover_asset(covers_dir, gid, file_path.stem)
+
             games.append(
                 {
                     "id": gid,
@@ -107,6 +127,7 @@ def main() -> int:
                     "system": sys_id,
                     "assetPath": f"roms/{rel_key}",
                     "entryExt": entry_ext,
+                    "coverAssetPath": cover_asset,
                     "sizeBytes": size_bytes,
                     "players": int(meta.get("players", 1)),
                     "license": meta.get("license", ""),
@@ -119,7 +140,7 @@ def main() -> int:
     total_mb = total_bytes / (1024 * 1024)
 
     manifest = {
-        "version": 1,
+        "version": 2,
         "generatedAt": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "totalBytes": total_bytes,
         "games": games,
@@ -130,7 +151,7 @@ def main() -> int:
     print(f"Generated {catalog_path} with {len(games)} games ({total_mb:.2f} MB total ROMs):")
     for sys_id, b in per_system_bytes.items():
         if b > 0:
-            print(f"  - {sys_id:8s}: {b / (1024 * 1024):.2f} MB")
+            print(f"  - {sys_id:10s}: {b / (1024 * 1024):.2f} MB")
 
     if total_mb > args.max_mb:
         print(
