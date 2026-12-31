@@ -226,6 +226,10 @@ class GameRepository(private val context: Context) {
                     if (ext in setOf("bin", "img") && file.name.lowercase(Locale.ROOT) in hiddenPsxTracks) {
                         return@forEach
                     }
+                    if (ext == "ecm") {
+                        val decodedName = file.name.removeSuffix(".ecm").removeSuffix(".ECM").lowercase(Locale.ROOT)
+                        if (decodedName in hiddenPsxTracks) return@forEach
+                    }
                 }
                 val id = "user_${sha1Short("${system.id}/${file.name}")}"
                 list += GameItem(
@@ -257,7 +261,10 @@ class GameRepository(private val context: Context) {
         return file.length()
     }
 
-    fun preparePlayableRomFile(game: GameItem): File {
+    fun preparePlayableRomFile(
+        game: GameItem,
+        onStatus: ((String) -> Unit)? = null,
+    ): File {
         val sourceFile = when (game.source) {
             GameSource.USER_FILE -> File(game.path)
             GameSource.BUNDLED_ASSET -> extractAssetToCache(game)
@@ -270,21 +277,29 @@ class GameRepository(private val context: Context) {
             return sourceFile
         }
         val prepared = if (sourceFile.extension.equals("zip", ignoreCase = true)) {
-            extractSingleRomFromZip(sourceFile, game)
+            extractSingleRomFromZip(sourceFile, game, onStatus)
         } else {
             sourceFile
         }
         return if (game.system == ConsoleSystem.PSX) {
-            preparePsxPlayableFile(prepared, game)
+            preparePsxPlayableFile(prepared, game, onStatus)
         } else {
             prepared
         }
     }
 
-    private fun preparePsxPlayableFile(file: File, game: GameItem): File {
+    private fun preparePsxPlayableFile(
+        file: File,
+        game: GameItem,
+        onStatus: ((String) -> Unit)?,
+    ): File {
         val ext = file.extension.lowercase(Locale.ROOT)
+        if (ext == "ecm") {
+            val decoded = decodeEcmToCache(file, game, onStatus)
+            return preparePsxPlayableFile(decoded, game, onStatus)
+        }
         if (ext == "cue") {
-            return validateAndPatchCue(file, game)
+            return validateAndPatchCue(file, game, onStatus)
         }
         if (ext == "bin" || ext == "img") {
             // If a matching .cue exists next to it, prefer that .cue
@@ -297,7 +312,7 @@ class GameRepository(private val context: Context) {
                     }
             }
             if (matchingCue != null) {
-                return validateAndPatchCue(matchingCue, game)
+                return validateAndPatchCue(matchingCue, game, onStatus)
             }
             // Otherwise generate a clean single-track .cue sidecar so PCSX ReARMed loads reliably
             val sidecarDir = File(romsCacheDir, "${game.id}_cue").apply { mkdirs() }
@@ -313,7 +328,40 @@ class GameRepository(private val context: Context) {
         return file
     }
 
-    private fun validateAndPatchCue(cueFile: File, game: GameItem): File {
+    private fun decodeEcmToCache(
+        ecmFile: File,
+        game: GameItem,
+        onStatus: ((String) -> Unit)?,
+    ): File {
+        val outDir = File(romsCacheDir, "${game.id}_rom").apply { mkdirs() }
+        val baseName = ecmFile.name.removeSuffix(".ecm").removeSuffix(".ECM").ifEmpty {
+            "${ecmFile.nameWithoutExtension}.bin"
+        }
+        val outFile = File(outDir, baseName)
+        val doneMarker = File(outDir, ".ecm_ok_${baseName}_${ecmFile.length()}")
+        if (doneMarker.exists() && outFile.isFile && outFile.length() > 0L) {
+            return outFile
+        }
+        val requiredFree = (ecmFile.length() * 1.4).toLong() + MIN_FREE_STORAGE_MARGIN_BYTES
+        val available = getAvailableStorageBytes()
+        require(available > requiredFree) {
+            val needMb = requiredFree / (1024L * 1024L)
+            val freeMb = available / (1024L * 1024L)
+            "Bộ nhớ TV không đủ để giải mã .ecm (cần ~${needMb} MB, còn ${freeMb} MB). Hãy chuyển sang file .chd."
+        }
+        onStatus?.invoke("Đang giải mã .ecm (chỉ chạy 1 lần đầu)… 0%")
+        EcmDecoder.decode(ecmFile, outFile) { pct ->
+            onStatus?.invoke("Đang giải mã .ecm (chỉ chạy 1 lần đầu)… $pct%")
+        }
+        doneMarker.writeText("ok")
+        return outFile
+    }
+
+    private fun validateAndPatchCue(
+        cueFile: File,
+        game: GameItem,
+        onStatus: ((String) -> Unit)?,
+    ): File {
         val dir = cueFile.parentFile ?: error("Không tìm thấy thư mục chứa file .cue")
         val rawLines = runCatching { cueFile.readLines(Charsets.UTF_8) }
             .getOrElse { error("Không đọc được file .cue: ${cueFile.name}") }
@@ -325,12 +373,21 @@ class GameRepository(private val context: Context) {
             val match = CUE_FILE_REGEX.find(line) ?: continue
             foundAnyTrack = true
             val refName = match.groupValues[1].substringAfterLast('/').substringAfterLast('\\')
-            val resolved = resolveTrackFile(dir, refName)
-                ?: error(
+            var resolved = resolveTrackFile(dir, refName)
+            if (resolved == null) {
+                // Check for compressed .ecm companion (e.g., Bloody Roar II.bin.ecm)
+                val ecmCandidate = resolveTrackFile(dir, "$refName.ecm")
+                if (ecmCandidate != null) {
+                    resolved = decodeEcmToCache(ecmCandidate, game, onStatus)
+                }
+            }
+            if (resolved == null) {
+                error(
                     "Thiếu file đi kèm \"$refName\" của file .cue. " +
-                        "Hãy gửi cả file .bin/.img và .cue lên TV (hoặc nén chung .zip / dùng .chd).",
+                        "Hãy gửi cả file .bin/.bin.ecm và .cue lên TV (hoặc nén chung .zip / dùng .chd).",
                 )
-            if (resolved.name != refName) {
+            }
+            if (resolved.parentFile != dir || resolved.name != refName) {
                 needsPatch = true
             }
         }
@@ -343,11 +400,12 @@ class GameRepository(private val context: Context) {
         }
         val patchDir = File(romsCacheDir, "${game.id}_cue").apply { mkdirs() }
         val patchedCue = File(patchDir, cueFile.name)
-        // Rewrite all FILE entries to absolute paths when patched
         val finalLines = rawLines.map { line ->
             val match = CUE_FILE_REGEX.find(line) ?: return@map line
             val refName = match.groupValues[1].substringAfterLast('/').substringAfterLast('\\')
-            val resolved = resolveTrackFile(dir, refName) ?: return@map line
+            val resolved = resolveTrackFile(dir, refName)
+                ?: resolveTrackFile(dir, "$refName.ecm")?.let { decodeEcmToCache(it, game, onStatus) }
+                ?: return@map line
             val suffix = line.substring(match.range.last + 1)
             "FILE \"${resolved.absolutePath}\"$suffix"
         }
@@ -402,13 +460,17 @@ class GameRepository(private val context: Context) {
         return outFile
     }
 
-    private fun extractSingleRomFromZip(zipFile: File, game: GameItem): File {
+    private fun extractSingleRomFromZip(
+        zipFile: File,
+        game: GameItem,
+        onStatus: ((String) -> Unit)?,
+    ): File {
         val outDir = File(romsCacheDir, "${game.id}_rom").apply { mkdirs() }
         val canonicalDir = outDir.canonicalFile
-        val doneMarker = File(outDir, ".extracted_v2_${zipFile.length()}_${zipFile.lastModified()}")
+        val doneMarker = File(outDir, ".extracted_v3_${zipFile.length()}_${zipFile.lastModified()}")
 
         val allowedExts = game.system.extensions + if (game.system == ConsoleSystem.PSX) {
-            setOf("bin", "img", "sub", "ccd", "toc", "mdf")
+            setOf("bin", "img", "sub", "ccd", "toc", "mdf", "ecm")
         } else {
             emptySet()
         }
@@ -421,8 +483,7 @@ class GameRepository(private val context: Context) {
         // Clear incomplete/stale extraction before unpacking
         outDir.listFiles()?.forEach { it.deleteRecursively() }
 
-        var sawEcm = false
-        var sawFiles = 0
+        onStatus?.invoke("Đang giải nén ${zipFile.name}…")
         runCatching {
             ZipInputStream(zipFile.inputStream().buffered(64 * 1024)).use { zis ->
                 var entry = zis.nextEntry
@@ -430,7 +491,6 @@ class GameRepository(private val context: Context) {
                     if (!entry.isDirectory) {
                         val safeName = entry.name.substringAfterLast('/').substringAfterLast('\\')
                         val ext = safeName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                        if (ext == "ecm") sawEcm = true
                         if (safeName.isNotBlank() && ext in allowedExts) {
                             val destFile = File(canonicalDir, safeName).canonicalFile
                             require(destFile.path.startsWith(canonicalDir.path + File.separator)) {
@@ -439,7 +499,6 @@ class GameRepository(private val context: Context) {
                             FileOutputStream(destFile).use { out ->
                                 zis.copyTo(out, bufferSize = 64 * 1024)
                             }
-                            sawFiles++
                         }
                     }
                     zis.closeEntry()
@@ -451,9 +510,29 @@ class GameRepository(private val context: Context) {
             error("Không giải nén được ${zipFile.name}: ${err.message ?: "file zip lỗi hoặc có mật khẩu"}")
         }
 
-        if (sawFiles == 0 && sawEcm) {
-            error("File .zip chứa định dạng .ecm chưa được giải mã. Hãy chuyển sang .bin/.cue hoặc .chd trước.")
+        // Auto-decode any .ecm files inside extracted PS1 zip and delete the .ecm afterward to save TV storage
+        if (game.system == ConsoleSystem.PSX) {
+            val ecmFiles = outDir.listFiles()?.filter { it.isFile && it.extension.equals("ecm", ignoreCase = true) }.orEmpty()
+            for (ecmFile in ecmFiles) {
+                val decodedName = ecmFile.name.removeSuffix(".ecm").removeSuffix(".ECM").ifEmpty {
+                    "${ecmFile.nameWithoutExtension}.bin"
+                }
+                val decodedFile = File(outDir, decodedName)
+                val requiredFree = (ecmFile.length() * 1.4).toLong() + MIN_FREE_STORAGE_MARGIN_BYTES
+                val available = getAvailableStorageBytes()
+                require(available > requiredFree) {
+                    val needMb = requiredFree / (1024L * 1024L)
+                    val freeMb = available / (1024L * 1024L)
+                    "Bộ nhớ TV không đủ để giải mã ${ecmFile.name} (cần ~${needMb} MB, còn ${freeMb} MB)."
+                }
+                onStatus?.invoke("Đang giải mã .ecm (chỉ chạy 1 lần đầu)… 0%")
+                EcmDecoder.decode(ecmFile, decodedFile) { pct ->
+                    onStatus?.invoke("Đang giải mã .ecm (chỉ chạy 1 lần đầu)… $pct%")
+                }
+                ecmFile.delete()
+            }
         }
+
         val best = pickBestRomInDir(outDir, game.system)
             ?: error("Không tìm thấy ROM ${game.system.shortLabel} hợp lệ trong ${zipFile.name}")
         doneMarker.writeText("ok")
@@ -464,7 +543,7 @@ class GameRepository(private val context: Context) {
         val files = dir.listFiles()?.filter { it.isFile && !it.name.startsWith(".") && it.length() > 0L }.orEmpty()
         if (files.isEmpty()) return null
         if (system == ConsoleSystem.PSX) {
-            val priority = listOf("m3u", "cue", "chd", "pbp", "iso", "bin", "img")
+            val priority = listOf("m3u", "cue", "chd", "pbp", "iso", "bin", "img", "ecm")
             for (ext in priority) {
                 files.firstOrNull { it.extension.equals(ext, ignoreCase = true) }?.let { return it }
             }

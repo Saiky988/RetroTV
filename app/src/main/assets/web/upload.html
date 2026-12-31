@@ -353,8 +353,8 @@
 
         <div class="dropzone" id="dropzone">
           <p>Kéo thả hoặc bấm để chọn file ROM</p>
-          <span>PS1: nên dùng .chd / .pbp (1 file), hoặc gửi <b>cả .cue + .bin cùng lúc</b> (hoặc .zip chứa cả 2).<br/>Hỗ trợ NES, SNES, N64, PS1, Sega, GB/GBC/GBA, NDS, PCE, Atari 2600 · tối đa 1.5 GB/file</span>
-          <input id="fileInput" type="file" multiple accept=".nes,.fds,.sfc,.smc,.z64,.n64,.v64,.chd,.pbp,.iso,.cue,.bin,.img,.ccd,.sub,.toc,.mdf,.m3u,.md,.gen,.sms,.gg,.gb,.gbc,.gba,.nds,.dsi,.pce,.a26,.zip" />
+          <span>PS1: hỗ trợ trực tiếp .chd, .pbp, .cue+.bin, .bin.ecm, và .zip (tự giải mã .ecm khi mở lần đầu).<br/>Hỗ trợ NES, SNES, N64, PS1, Sega, GB/GBC/GBA, NDS, PCE, Atari 2600 · tối đa 1.5 GB/file</span>
+          <input id="fileInput" type="file" multiple accept=".nes,.fds,.sfc,.smc,.z64,.n64,.v64,.chd,.pbp,.iso,.cue,.bin,.ecm,.img,.ccd,.sub,.toc,.mdf,.m3u,.md,.gen,.sms,.gg,.gb,.gbc,.gba,.nds,.dsi,.pce,.a26,.zip" />
         </div>
 
         <div class="controls-row">
@@ -403,7 +403,7 @@
       nes: 'nes', fds: 'nes', unf: 'nes',
       sfc: 'snes', smc: 'snes',
       z64: 'n64', n64: 'n64', v64: 'n64',
-      chd: 'psx', pbp: 'psx', iso: 'psx', cue: 'psx', img: 'psx', ccd: 'psx', sub: 'psx', toc: 'psx', mdf: 'psx', m3u: 'psx',
+      chd: 'psx', pbp: 'psx', iso: 'psx', cue: 'psx', ecm: 'psx', img: 'psx', ccd: 'psx', sub: 'psx', toc: 'psx', mdf: 'psx', m3u: 'psx',
       md: 'genesis', gen: 'genesis', smd: 'genesis', sms: 'genesis', gg: 'genesis',
       gb: 'gb', gbc: 'gbc', gba: 'gba',
       nds: 'nds', dsi: 'nds',
@@ -412,8 +412,7 @@
 
     const UNSUPPORTED_HINT = {
       rar: 'Hãy giải nén .rar trước khi gửi lên TV.',
-      '7z': 'Hãy giải nén .7z hoặc nén lại dạng .zip trước khi gửi.',
-      ecm: 'File .ecm cần giải mã sang .bin/.cue hoặc chuyển sang .chd trước.'
+      '7z': 'Hãy giải nén .7z hoặc nén lại dạng .zip trước khi gửi.'
     };
 
     const SYSTEMS = [

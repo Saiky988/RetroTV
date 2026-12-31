@@ -124,9 +124,16 @@ class GameActivity : AppCompatActivity(), InputManager.InputDeviceListener {
 
         lifecycleScope.launch {
             val prepared = withContext(Dispatchers.IO) {
-                runCatching { repository.preparePlayableRomFile(game) }
+                runCatching {
+                    repository.preparePlayableRomFile(game) { status ->
+                        uiHandler.post {
+                            binding.tvLoadingText.text = status
+                        }
+                    }
+                }
             }
             prepared.onSuccess { romFile ->
+                binding.tvLoadingText.text = game.title
                 startEmulator(game, romFile)
             }.onFailure { err ->
                 showError(err.message ?: "Lỗi giải nén ROM.")

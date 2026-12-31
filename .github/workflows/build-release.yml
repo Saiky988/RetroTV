@@ -140,15 +140,12 @@ jobs:
             3. Tải file **`${{ steps.apk.outputs.path }}`** (**${{ steps.apk.outputs.size_mb }} MB**).
             4. Cho phép cài ứng dụng từ nguồn không xác định rồi bấm **Cài đặt**.
 
-            ## Bản vá v2.0.1
-            - **Sửa lỗi ROM PS1 (`.bin` / `.cue` / `.zip`)**:
-              - Giữ nguyên dấu `[` `]` và ký tự hợp lệ trong tên file để không làm gãy tham chiếu `.cue → .bin`.
-              - Tự vá đường dẫn `.cue` (không phân biệt hoa/thường & tương thích ngược với file đã từng đổi `[ ]` thành `_` ở v2.0.0).
-              - Tự sinh file `.cue` tạm khi chỉ gửi lẻ `.bin` / `.img` hoặc `.zip` chỉ có `.bin`.
-              - Ẩn các track `.bin`/`.img` đã thuộc `.cue` để thư viện chỉ hiện 1 thẻ game gọn gàng; khi xóa `.cue` sẽ dọn luôn track đi kèm không còn dùng.
-              - Báo lỗi chi tiết (tên file `.bin` bị thiếu, cảnh báo `.ecm`/`.7z`/`.rar`).
-              - Web Transfer Portal tự nhận `.bin` là **PS1** khi gửi cùng batch với `.cue`.
-            - **Sửa lỗi hover/focus card bị cắt**: tắt `clipChildren`/`clipToPadding` ở toàn bộ container dock & lưới, tăng khoảng đệm quanh card, và nâng `translationZ` trên item trực tiếp của `RecyclerView` để thẻ đang focus luôn nổi trọn vẹn trên các thẻ bên cạnh.
+            ## Bản vá v2.0.2
+            - **Tự động giải mã PS1 `.ecm` / `.bin.ecm` ngay trên Android TV** (`EcmDecoder.kt`, chuyển từ thuật toán chuẩn `UNECM v1.0` GPL):
+              - Gửi thẳng file `.zip` chứa `.bin.ecm` + `.cue` (ví dụ *Bloody Roar 2 [NTSC-U] [SCUS-94424].zip*) hoặc gửi `.bin.ecm` trực tiếp qua Web Portal.
+              - Lần đầu mở game app tự giải nén + giải mã `.bin.ecm → .bin` có hiển thị `%`, xóa file `.ecm` tạm trong cache để tiết kiệm bộ nhớ TV, các lần sau mở tức thì.
+              - Kiểm tra dung lượng trống trước khi giải mã để báo rõ nếu bộ nhớ TV không đủ.
+            - Bao gồm toàn bộ bản vá `v2.0.1` (sửa lỗi PS1 `.cue`/`.bin` & sửa lỗi hover/focus card bị cắt).
 
             ## Tay cầm Xbox & Flydigi Dune Fox
             - **Bluetooth**: Giữ tổ hợp ghép nối (`[O] + [Y]` khoảng 3s) → kết nối **`Xbox Wireless Controller`** trên Android TV.
