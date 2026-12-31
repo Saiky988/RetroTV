@@ -45,15 +45,17 @@ class GameDockAdapter(
                 true
             }
             binding.cardRoot.setOnFocusChangeListener { view, hasFocus ->
-                val scale = if (hasFocus) 1.075f else 1.0f
-                val transY = if (hasFocus) -8f else 0f
+                val scale = if (hasFocus) 1.06f else 1.0f
+                val transY = if (hasFocus) -6f else 0f
                 view.animate()
                     .scaleX(scale)
                     .scaleY(scale)
                     .translationY(transY)
                     .setDuration(140L)
                     .start()
-                view.elevation = if (hasFocus) 22f else 2f
+                // Lift the direct RecyclerView child so the focused card renders above neighbors
+                binding.root.translationZ = if (hasFocus) 24f else 0f
+                view.elevation = if (hasFocus) 20f else 2f
                 if (hasFocus) onFocusGame(item)
             }
         }
@@ -96,13 +98,14 @@ class GameGridAdapter(
                 true
             }
             binding.cardRoot.setOnFocusChangeListener { view, hasFocus ->
-                val scale = if (hasFocus) 1.055f else 1.0f
+                val scale = if (hasFocus) 1.05f else 1.0f
                 view.animate()
                     .scaleX(scale)
                     .scaleY(scale)
                     .setDuration(130L)
                     .start()
-                view.elevation = if (hasFocus) 18f else 2f
+                binding.root.translationZ = if (hasFocus) 20f else 0f
+                view.elevation = if (hasFocus) 16f else 2f
                 if (hasFocus) onFocusGame(item)
             }
         }

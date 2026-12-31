@@ -140,11 +140,15 @@ jobs:
             3. Tải file **`${{ steps.apk.outputs.path }}`** (**${{ steps.apk.outputs.size_mb }} MB**).
             4. Cho phép cài ứng dụng từ nguồn không xác định rồi bấm **Cài đặt**.
 
-            ## Điểm mới bản v2.0.0
-            - **Giao diện chuẩn Console (PS5 / Xbox)**: Hero stage full-bleed tự đổi ánh sáng nền, dock ngang + lưới 5 cột, Adaptive Icon & TV Banner mới, Quick Panel trượt từ cạnh phải khi mở menu trong game.
-            - **Mở rộng 9 core / 11 hệ máy**: bổ sung **Nintendo 64** (`mupen64plus_next_gles3` — hỗ trợ *Super Mario 64* ROM cá nhân), **PlayStation 1** (`pcsx_rearmed`, hỗ trợ DualShock), **Nintendo DS** (`melonds`), **PC Engine** (`mednafen_pce_fast`), **Atari 2600** (`stella`) bên cạnh NES, SNES, Sega Genesis/SMS/GG, GB/GBC/GBA.
-            - **Sửa triệt để lỗi joystick trái** trên game 2D (*Contra*, *Mario Bros*...): bộ gộp **Left Stick → D-Pad** 8 hướng có radial deadzone & hysteresis, kèm bật/tắt riêng từng game trong Quick Panel.
-            - **Web Transfer Portal mới**: giao diện matte graphite, kéo-thả nhiều file với thanh tiến trình % & tốc độ MB/s, quản lý/xóa game, tải ảnh bìa tùy chỉnh, giới hạn nâng lên **1.5 GB/file**.
+            ## Bản vá v2.0.1
+            - **Sửa lỗi ROM PS1 (`.bin` / `.cue` / `.zip`)**:
+              - Giữ nguyên dấu `[` `]` và ký tự hợp lệ trong tên file để không làm gãy tham chiếu `.cue → .bin`.
+              - Tự vá đường dẫn `.cue` (không phân biệt hoa/thường & tương thích ngược với file đã từng đổi `[ ]` thành `_` ở v2.0.0).
+              - Tự sinh file `.cue` tạm khi chỉ gửi lẻ `.bin` / `.img` hoặc `.zip` chỉ có `.bin`.
+              - Ẩn các track `.bin`/`.img` đã thuộc `.cue` để thư viện chỉ hiện 1 thẻ game gọn gàng; khi xóa `.cue` sẽ dọn luôn track đi kèm không còn dùng.
+              - Báo lỗi chi tiết (tên file `.bin` bị thiếu, cảnh báo `.ecm`/`.7z`/`.rar`).
+              - Web Transfer Portal tự nhận `.bin` là **PS1** khi gửi cùng batch với `.cue`.
+            - **Sửa lỗi hover/focus card bị cắt**: tắt `clipChildren`/`clipToPadding` ở toàn bộ container dock & lưới, tăng khoảng đệm quanh card, và nâng `translationZ` trên item trực tiếp của `RecyclerView` để thẻ đang focus luôn nổi trọn vẹn trên các thẻ bên cạnh.
 
             ## Tay cầm Xbox & Flydigi Dune Fox
             - **Bluetooth**: Giữ tổ hợp ghép nối (`[O] + [Y]` khoảng 3s) → kết nối **`Xbox Wireless Controller`** trên Android TV.

@@ -206,9 +206,27 @@ class GameRepository(private val context: Context) {
         for (system in ConsoleSystem.entries) {
             val dir = File(userRomsDir, system.id)
             if (!dir.isDirectory) continue
-            dir.listFiles()?.filter { it.isFile }?.forEach { file ->
+            val files = dir.listFiles()?.filter { it.isFile }.orEmpty()
+
+            // For PS1, hide track files (.bin/.img/.sub/.ccd) that are already referenced by a .cue sheet
+            val hiddenPsxTracks = if (system == ConsoleSystem.PSX) {
+                files.filter { it.extension.equals("cue", ignoreCase = true) }
+                    .flatMap { parseCueReferencedFiles(it) }
+                    .map { it.lowercase(Locale.ROOT) }
+                    .toSet()
+            } else {
+                emptySet()
+            }
+
+            files.forEach { file ->
                 val ext = file.extension.lowercase(Locale.ROOT)
                 if (ext !in ConsoleSystem.allSupportedRomExtensions) return@forEach
+                if (system == ConsoleSystem.PSX) {
+                    if (ext in setOf("sub", "ccd", "toc")) return@forEach
+                    if (ext in setOf("bin", "img") && file.name.lowercase(Locale.ROOT) in hiddenPsxTracks) {
+                        return@forEach
+                    }
+                }
                 val id = "user_${sha1Short("${system.id}/${file.name}")}"
                 list += GameItem(
                     id = id,
@@ -216,7 +234,7 @@ class GameRepository(private val context: Context) {
                     system = system,
                     path = file.absolutePath,
                     entryExt = ext,
-                    sizeBytes = file.length(),
+                    sizeBytes = computeGameDisplaySize(file, system),
                     players = if (system in setOf(ConsoleSystem.GB, ConsoleSystem.GBC, ConsoleSystem.GBA, ConsoleSystem.NDS)) 1 else 2,
                     source = GameSource.USER_FILE,
                     license = "Thư viện cá nhân",
@@ -226,6 +244,17 @@ class GameRepository(private val context: Context) {
             }
         }
         return list
+    }
+
+    private fun computeGameDisplaySize(file: File, system: ConsoleSystem): Long {
+        if (system == ConsoleSystem.PSX && file.extension.equals("cue", ignoreCase = true)) {
+            val dir = file.parentFile ?: return file.length()
+            val tracksSize = parseCueReferencedFiles(file).sumOf { refName ->
+                resolveTrackFile(dir, refName)?.length() ?: 0L
+            }
+            return file.length() + tracksSize
+        }
+        return file.length()
     }
 
     fun preparePlayableRomFile(game: GameItem): File {
@@ -240,10 +269,122 @@ class GameRepository(private val context: Context) {
         if (game.system == ConsoleSystem.FBNEO) {
             return sourceFile
         }
-        return if (sourceFile.extension.equals("zip", ignoreCase = true)) {
+        val prepared = if (sourceFile.extension.equals("zip", ignoreCase = true)) {
             extractSingleRomFromZip(sourceFile, game)
         } else {
             sourceFile
+        }
+        return if (game.system == ConsoleSystem.PSX) {
+            preparePsxPlayableFile(prepared, game)
+        } else {
+            prepared
+        }
+    }
+
+    private fun preparePsxPlayableFile(file: File, game: GameItem): File {
+        val ext = file.extension.lowercase(Locale.ROOT)
+        if (ext == "cue") {
+            return validateAndPatchCue(file, game)
+        }
+        if (ext == "bin" || ext == "img") {
+            // If a matching .cue exists next to it, prefer that .cue
+            val dir = file.parentFile
+            val matchingCue = dir?.listFiles()?.firstOrNull { candidate ->
+                candidate.isFile &&
+                    candidate.extension.equals("cue", ignoreCase = true) &&
+                    parseCueReferencedFiles(candidate).any { ref ->
+                        ref.equals(file.name, ignoreCase = true)
+                    }
+            }
+            if (matchingCue != null) {
+                return validateAndPatchCue(matchingCue, game)
+            }
+            // Otherwise generate a clean single-track .cue sidecar so PCSX ReARMed loads reliably
+            val sidecarDir = File(romsCacheDir, "${game.id}_cue").apply { mkdirs() }
+            val sidecarCue = File(sidecarDir, "${file.nameWithoutExtension}.cue")
+            val cueText = buildString {
+                appendLine("FILE \"${file.absolutePath}\" BINARY")
+                appendLine("  TRACK 01 MODE2/2352")
+                appendLine("    INDEX 01 00:00:00")
+            }
+            sidecarCue.writeText(cueText, Charsets.UTF_8)
+            return sidecarCue
+        }
+        return file
+    }
+
+    private fun validateAndPatchCue(cueFile: File, game: GameItem): File {
+        val dir = cueFile.parentFile ?: error("Không tìm thấy thư mục chứa file .cue")
+        val rawLines = runCatching { cueFile.readLines(Charsets.UTF_8) }
+            .getOrElse { error("Không đọc được file .cue: ${cueFile.name}") }
+
+        var needsPatch = false
+        var foundAnyTrack = false
+
+        for (line in rawLines) {
+            val match = CUE_FILE_REGEX.find(line) ?: continue
+            foundAnyTrack = true
+            val refName = match.groupValues[1].substringAfterLast('/').substringAfterLast('\\')
+            val resolved = resolveTrackFile(dir, refName)
+                ?: error(
+                    "Thiếu file đi kèm \"$refName\" của file .cue. " +
+                        "Hãy gửi cả file .bin/.img và .cue lên TV (hoặc nén chung .zip / dùng .chd).",
+                )
+            if (resolved.name != refName) {
+                needsPatch = true
+            }
+        }
+
+        if (!foundAnyTrack) {
+            error("File .cue \"${cueFile.name}\" không hợp lệ (thiếu dòng FILE).")
+        }
+        if (!needsPatch) {
+            return cueFile
+        }
+        val patchDir = File(romsCacheDir, "${game.id}_cue").apply { mkdirs() }
+        val patchedCue = File(patchDir, cueFile.name)
+        // Rewrite all FILE entries to absolute paths when patched
+        val finalLines = rawLines.map { line ->
+            val match = CUE_FILE_REGEX.find(line) ?: return@map line
+            val refName = match.groupValues[1].substringAfterLast('/').substringAfterLast('\\')
+            val resolved = resolveTrackFile(dir, refName) ?: return@map line
+            val suffix = line.substring(match.range.last + 1)
+            "FILE \"${resolved.absolutePath}\"$suffix"
+        }
+        patchedCue.writeText(finalLines.joinToString("\n") + "\n", Charsets.UTF_8)
+        return patchedCue
+    }
+
+    private fun parseCueReferencedFiles(cueFile: File): List<String> {
+        return runCatching {
+            cueFile.readLines(Charsets.UTF_8).mapNotNull { line ->
+                CUE_FILE_REGEX.find(line)?.groupValues?.getOrNull(1)
+                    ?.substringAfterLast('/')
+                    ?.substringAfterLast('\\')
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun resolveTrackFile(dir: File, refName: String): File? {
+        val exact = File(dir, refName)
+        if (exact.isFile && exact.length() > 0L) return exact
+
+        val files = dir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
+        // Case-insensitive match (common on Linux vs Windows/macOS zips)
+        files.firstOrNull { it.name.equals(refName, ignoreCase = true) }?.let { return it }
+
+        // Fallback match for previously uploaded files where v2.0.0 replaced [] with _
+        val legacySanitized = refName.replace(Regex("[^A-Za-z0-9._\\-() ]"), "_").trim()
+        files.firstOrNull { it.name.equals(legacySanitized, ignoreCase = true) }?.let { return it }
+
+        // Fallback matching stripped basename with same extension
+        val refExt = refName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val normRef = refName.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "")
+        return files.firstOrNull { candidate ->
+            candidate.extension.lowercase(Locale.ROOT) == refExt &&
+                candidate.name.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "") == normRef
         }
     }
 
@@ -264,40 +405,72 @@ class GameRepository(private val context: Context) {
     private fun extractSingleRomFromZip(zipFile: File, game: GameItem): File {
         val outDir = File(romsCacheDir, "${game.id}_rom").apply { mkdirs() }
         val canonicalDir = outDir.canonicalFile
+        val doneMarker = File(outDir, ".extracted_v2_${zipFile.length()}_${zipFile.lastModified()}")
 
-        val existing = outDir.listFiles()?.firstOrNull { file ->
-            file.isFile && file.extension.lowercase(Locale.ROOT) in game.system.extensions
-        }
-        if (existing != null && existing.length() > 0L) {
-            return existing
+        val allowedExts = game.system.extensions + if (game.system == ConsoleSystem.PSX) {
+            setOf("bin", "img", "sub", "ccd", "toc", "mdf")
+        } else {
+            emptySet()
         }
 
-        var foundRom: File? = null
-        val allowedExts = game.system.extensions + if (game.system == ConsoleSystem.PSX) setOf("bin") else emptySet()
-        ZipInputStream(zipFile.inputStream().buffered(64 * 1024)).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                if (!entry.isDirectory) {
-                    val safeName = entry.name.substringAfterLast('/').substringAfterLast('\\')
-                    val ext = safeName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                    if (safeName.isNotBlank() && ext in allowedExts) {
-                        val destFile = File(canonicalDir, safeName).canonicalFile
-                        require(destFile.path.startsWith(canonicalDir.path + File.separator)) {
-                            "Đường dẫn file nén không hợp lệ"
-                        }
-                        FileOutputStream(destFile).use { out ->
-                            zis.copyTo(out, bufferSize = 64 * 1024)
-                        }
-                        if (foundRom == null || ext == "cue" || ext == "m3u" || ext == "chd") {
-                            foundRom = destFile
+        if (doneMarker.exists()) {
+            val cached = pickBestRomInDir(outDir, game.system)
+            if (cached != null) return cached
+        }
+
+        // Clear incomplete/stale extraction before unpacking
+        outDir.listFiles()?.forEach { it.deleteRecursively() }
+
+        var sawEcm = false
+        var sawFiles = 0
+        runCatching {
+            ZipInputStream(zipFile.inputStream().buffered(64 * 1024)).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory) {
+                        val safeName = entry.name.substringAfterLast('/').substringAfterLast('\\')
+                        val ext = safeName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                        if (ext == "ecm") sawEcm = true
+                        if (safeName.isNotBlank() && ext in allowedExts) {
+                            val destFile = File(canonicalDir, safeName).canonicalFile
+                            require(destFile.path.startsWith(canonicalDir.path + File.separator)) {
+                                "Đường dẫn file nén không hợp lệ"
+                            }
+                            FileOutputStream(destFile).use { out ->
+                                zis.copyTo(out, bufferSize = 64 * 1024)
+                            }
+                            sawFiles++
                         }
                     }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
                 }
-                zis.closeEntry()
-                entry = zis.nextEntry
             }
+        }.getOrElse { err ->
+            outDir.listFiles()?.forEach { it.deleteRecursively() }
+            error("Không giải nén được ${zipFile.name}: ${err.message ?: "file zip lỗi hoặc có mật khẩu"}")
         }
-        return foundRom ?: error("Không tìm thấy ROM ${game.system.shortLabel} hợp lệ trong ${zipFile.name}")
+
+        if (sawFiles == 0 && sawEcm) {
+            error("File .zip chứa định dạng .ecm chưa được giải mã. Hãy chuyển sang .bin/.cue hoặc .chd trước.")
+        }
+        val best = pickBestRomInDir(outDir, game.system)
+            ?: error("Không tìm thấy ROM ${game.system.shortLabel} hợp lệ trong ${zipFile.name}")
+        doneMarker.writeText("ok")
+        return best
+    }
+
+    private fun pickBestRomInDir(dir: File, system: ConsoleSystem): File? {
+        val files = dir.listFiles()?.filter { it.isFile && !it.name.startsWith(".") && it.length() > 0L }.orEmpty()
+        if (files.isEmpty()) return null
+        if (system == ConsoleSystem.PSX) {
+            val priority = listOf("m3u", "cue", "chd", "pbp", "iso", "bin", "img")
+            for (ext in priority) {
+                files.firstOrNull { it.extension.equals(ext, ignoreCase = true) }?.let { return it }
+            }
+            return null
+        }
+        return files.firstOrNull { it.extension.lowercase(Locale.ROOT) in system.extensions }
     }
 
     fun importRomFromUri(uri: Uri, forcedSystem: ConsoleSystem? = null): Result<File> {
@@ -366,7 +539,25 @@ class GameRepository(private val context: Context) {
     fun deleteUserGame(game: GameItem): Boolean {
         if (game.source != GameSource.USER_FILE) return false
         val file = File(game.path)
+        // If deleting a PS1 .cue, also remove its companion .bin/.img/.sub tracks if no other .cue references them
+        if (game.system == ConsoleSystem.PSX && file.extension.equals("cue", ignoreCase = true)) {
+            val dir = file.parentFile
+            if (dir != null) {
+                val otherRefs = dir.listFiles()
+                    ?.filter { it.isFile && it != file && it.extension.equals("cue", ignoreCase = true) }
+                    ?.flatMap { parseCueReferencedFiles(it) }
+                    ?.map { it.lowercase(Locale.ROOT) }
+                    ?.toSet()
+                    .orEmpty()
+                parseCueReferencedFiles(file).forEach { ref ->
+                    if (ref.lowercase(Locale.ROOT) !in otherRefs) {
+                        resolveTrackFile(dir, ref)?.delete()
+                    }
+                }
+            }
+        }
         File(romsCacheDir, "${game.id}_rom").deleteRecursively()
+        File(romsCacheDir, "${game.id}_cue").deleteRecursively()
         listOf("png", "jpg", "jpeg", "webp").forEach { ext ->
             File(userCoversDir, "${game.id}.$ext").delete()
         }
@@ -387,8 +578,10 @@ class GameRepository(private val context: Context) {
     }
 
     private fun sanitizeFileName(name: String): String {
+        // Keep brackets [], parens (), quotes ', commas, &, + so PS1 .cue -> .bin references stay intact
         val base = name.substringAfterLast('/').substringAfterLast('\\')
-            .replace(Regex("[^A-Za-z0-9._\\-() ]"), "_")
+            .replace("..", "_")
+            .replace(Regex("[\\u0000-\\u001F/:*?\"<>|]"), "_")
             .trim()
         return if (base.isEmpty()) "game_${System.currentTimeMillis()}.zip" else base
     }
@@ -417,5 +610,6 @@ class GameRepository(private val context: Context) {
         const val MAX_SINGLE_ROM_BYTES = 1536L * 1024L * 1024L // 1.5 GB for PS1 CHD/PBP/ISO
         const val MAX_COVER_BYTES = 8L * 1024L * 1024L
         private const val MIN_FREE_STORAGE_MARGIN_BYTES = 64L * 1024L * 1024L
+        private val CUE_FILE_REGEX = Regex("""^\s*FILE\s+"([^"]+)"""", RegexOption.IGNORE_CASE)
     }
 }

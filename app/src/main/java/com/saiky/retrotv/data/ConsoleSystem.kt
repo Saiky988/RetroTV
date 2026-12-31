@@ -93,7 +93,7 @@ enum class ConsoleSystem(
         tabGroup = TabGroup.PSX,
         analogToDpadDefault = true,
         supportsDualShock = true,
-        guideHint = ".chd / .pbp / .iso / .cue",
+        guideHint = ".chd / .pbp / .cue + .bin / .zip",
     ),
     GENESIS(
         id = "genesis",
@@ -247,7 +247,7 @@ enum class ConsoleSystem(
             get() = entries.filter { it != FBNEO }
 
         val allSupportedRomExtensions: Set<String>
-            get() = entries.flatMap { it.extensions }.toSet() + "zip"
+            get() = entries.flatMap { it.extensions }.toSet() + setOf("zip", "img", "sub", "toc", "mdf")
     }
 }
 
